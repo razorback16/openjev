@@ -4,11 +4,12 @@
 # in one container. Two small encoder models run beside it on the same GPU, each
 # in its own container; the openjev container passes their requests through, so
 # :8080 serves all three models. CLM and JevK5 are opt-in: see the clm and jevk5 services.
-# Build docker/Dockerfile.base first: all the images start FROM it and share its layers.
+# Build the torch 2.13 base first (docker/Dockerfile.base with --build-arg TORCH_VERSION=2.13.0):
+# all these images start FROM it and share its layers.
 services:
   openjev:
     build: {context: ., dockerfile: docker/Dockerfile.diffusiongemma}
-    image: razorback16/openjev:0.7.0
+    image: razorback16/openjev-diffusiongemma:0.7.0   # also razorback16/openjev:0.7.0
     environment:
       OPENJEV_CANVAS: "64"
       OPENJEV_MAX_NUM_SEQS: ${OPENJEV_MAX_NUM_SEQS:-64}

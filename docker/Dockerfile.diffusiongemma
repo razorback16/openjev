@@ -1,8 +1,9 @@
-# OpenJev 0.7 (razorback16/openjev:0.7.0): vLLM with DiffusionGemma structured reads, plus the
-# Jev-compatible API server; docker-compose.0.7.yml runs it with the other 0.7 models. Build
-# docker/Dockerfile.base first. Laya and Verdict start from the same base, in
-# docker/Dockerfile.laya and docker/Dockerfile.verdict.
-#   docker build -f docker/Dockerfile.diffusiongemma -t razorback16/openjev:0.7.0 .
+# OpenJev 0.7's DiffusionGemma image (razorback16/openjev-diffusiongemma:0.7.0, first published as
+# razorback16/openjev:0.7.0), kept so it can be rebuilt as shipped. From 1.0.0 DiffusionGemma runs
+# on OpenJev 1.0's vLLM instead: docker/Dockerfile, target diffusiongemma.
+# docker-compose.0.7.yml runs it with the other 0.7 models. Build the torch 2.13 base first
+# (docker/Dockerfile.base with TORCH_VERSION=2.13.0).
+#   docker build -f docker/Dockerfile.diffusiongemma -t razorback16/openjev-diffusiongemma:0.7.0 .
 #
 # Upstream main as of 2026-10-06, the newest commit with a published wheel, so the
 # compiled kernels are downloaded rather than built: no CUDA build here. Since the

@@ -1,5 +1,5 @@
 # CLM (clm-v0.1): vLLM serves Qwen3-8B as a last-token embedder on 127.0.0.1:8000, and the
-# API server scores options with CLM's projection heads on the same GPU. Build docker/Dockerfile.base first.
+# API server scores options with CLM's projection heads on the same GPU. Build the torch 2.13 base first (docker/Dockerfile.base, TORCH_VERSION=2.13.0).
 #   docker build -f docker/Dockerfile.clm -t razorback16/openjev-clm .
 #
 # vLLM is the same commit as docker/Dockerfile's, without its DiffusionGemma patches. Qwen3-8B-FP8

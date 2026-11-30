@@ -25,12 +25,14 @@ from typing import Annotated, Any, Literal, Union
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field, ValidationError
 
 from . import __version__
-from .chat import Generator, MlxGenerator, add_chat_routes
-from .config import ENCODER_MODELS, Settings, served_models
+from starlette.background import BackgroundTask
+
+from .chat import MODEL_NAMES as CHAT_MODELS, Generator, MlxGenerator, add_chat_routes, oai_error
+from .config import ENCODER_MODELS, MODELS, Settings, served_models
 from .decisions import DecisionRequest, oai_error_body, param_of, to_decision, to_systemone
 from .engine import Engine, Overloaded, SchemaError, Upstream, model_ns
 
@@ -163,7 +165,7 @@ def create_app(settings=None, tokenizer=None):
     mlx = settings.backend == "mlx"
     encoder = settings.backend in ENCODER_MODELS
     model_version, model_names, own_models = served_models(settings.backend)
-    known = {m["name"]: m for m in ENCODER_MODELS.values()}
+    known = {m["name"]: m for m in [*MODELS, *ENCODER_MODELS.values()]}
     models_list = own_models + [known.get(name, {"name": name, "description": "", "release_date": ""})
                                 for name in settings.model_routes if name not in model_names]
 
@@ -322,6 +324,8 @@ def create_app(settings=None, tokenizer=None):
 
     if not encoder:
         add_chat_routes(app)
+    elif chat_routes := {m: url for m, url in settings.model_routes.items() if m in CHAT_MODELS}:
+        add_chat_forward(app, chat_routes)
 
     return app
 
@@ -349,6 +353,31 @@ async def forward(request, url, content=None):
             spent[0] += time.perf_counter_ns() - started
     keep = {h: r.headers[h] for h in ("content-type", "retry-after") if h in r.headers}
     return Response(r.content, status_code=r.status_code, headers=keep)
+
+
+def add_chat_forward(app, routes):
+    """POST /v1/chat/completions for a text model another container serves, as DiffusionGemma
+    behind OpenJev 1.0: passed through unchanged, a stream streamed as it arrives."""
+    @app.post("/v1/chat/completions")
+    async def chat_completions(request: Request):
+        body = await request.body()
+        try:
+            model = json.loads(body).get("model")
+        except (ValueError, AttributeError):
+            return oai_error(400, "The request body is not valid JSON.")
+        if model not in routes:
+            return oai_error(404, f"Model {model!r} not found. Available: {', '.join(routes)}.", code="model_not_found")
+        headers = {h: request.headers[h] for h in FORWARD_HEADERS if h in request.headers}
+        client = request.app.state.routes
+        try:
+            r = await client.send(client.build_request("POST", routes[model] + "/v1/chat/completions",
+                                                       content=body, headers=headers), stream=True)
+        except httpx.HTTPError as e:
+            return oai_error(503, f"inference backend unavailable: {type(e).__name__}", "api_error",
+                             headers={"retry-after": "2"})
+        keep = {h: r.headers[h] for h in ("content-type", "retry-after") if h in r.headers}
+        return StreamingResponse(r.aiter_bytes(), status_code=r.status_code, headers=keep,
+                                 background=BackgroundTask(r.aclose))
 
 
 async def read_capped_body(settings, request):

@@ -5,6 +5,8 @@
 # OPENJEV_BACKEND=clm (docker/Dockerfile.clm) serves Qwen3-8B as CLM's embedder instead of DiffusionGemma,
 # and OPENJEV_BACKEND=jevk5 (docker/Dockerfile.jevk5) serves JevK5.
 set -euo pipefail
+# OPENJEV_BACKEND=diffusiongemma names DiffusionGemma; vllm, its 0.7 name, still works
+[[ "${OPENJEV_BACKEND:-}" == diffusiongemma ]] && export OPENJEV_BACKEND=vllm
 
 if [[ -n "${OPENJEV_UPSTREAM:-}" ]]; then
   exec python -m openjev

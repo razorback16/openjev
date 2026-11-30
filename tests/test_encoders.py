@@ -164,6 +164,45 @@ def test_routes_forward_other_models(monkeypatch):
         assert c.post("/v1/systemone", json=dict(REQUEST, model="verdict-1.4"), headers={"x-origin-secret": "s"}).status_code == 503
 
 
+def test_chat_is_forwarded_to_the_container_serving_diffusiongemma(monkeypatch):
+    # OpenJev 1.0 in front of a DiffusionGemma container: one :8080 for both models
+    monkeypatch.setenv("OPENJEV_MODEL_ROUTES", "openjev-0.1=http://dg:8080,diffusiongemma-26b=http://dg:8080")
+    monkeypatch.setitem(encoders.ENGINES, "laya", FakeEngine)
+    seen = []
+
+    def handler(req):
+        seen.append(req)
+        return httpx.Response(200, content=b'data: {"x":1}\n\ndata: [DONE]\n\n',
+                              headers={"content-type": "text/event-stream"})
+
+    with TestClient(create_app(Settings(backend="laya", origin_secret="s", warmup=False))) as c:
+        c.app.state.routes = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        models = {m["name"]: m for m in c.get("/v1/models", headers={"x-origin-secret": "s"}).json()["models"]}
+        assert "DiffusionGemma" in models["diffusiongemma-26b"]["description"]
+        body = {"model": "diffusiongemma-26b", "messages": [{"role": "user", "content": "hi"}], "stream": True}
+        r = c.post("/v1/chat/completions", json=body, headers={"x-origin-secret": "s"})
+        assert r.status_code == 200 and r.text.endswith("data: [DONE]\n\n")
+        assert r.headers["content-type"].startswith("text/event-stream")
+        assert str(seen[0].url) == "http://dg:8080/v1/chat/completions"
+        assert seen[0].headers["x-origin-secret"] == "s"
+        r = c.post("/v1/chat/completions", json=dict(body, model="laya-1.0"), headers={"x-origin-secret": "s"})
+        assert r.status_code == 404 and len(seen) == 1
+
+
+def test_no_chat_route_without_a_text_model(monkeypatch):
+    monkeypatch.setitem(encoders.ENGINES, "laya", FakeEngine)
+    with TestClient(create_app(Settings(backend="laya", warmup=False))) as c:
+        assert c.post("/v1/chat/completions", json={}).status_code in (404, 405)
+
+
+def test_diffusiongemma_backend_name(monkeypatch):
+    # its 0.7 name, vllm, still works
+    monkeypatch.setenv("OPENJEV_BACKEND", "diffusiongemma")
+    assert Settings().backend == "vllm"
+    monkeypatch.setenv("OPENJEV_BACKEND", "vllm")
+    assert Settings().backend == "vllm"
+
+
 def test_parse_routes():
     assert parse_routes("") == {}
     assert parse_routes("a=http://x/, b = http://y") == {"a": "http://x", "b": "http://y"}

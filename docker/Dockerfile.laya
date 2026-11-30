@@ -1,4 +1,4 @@
-# Laya (laya-1.0), loaded in process with PyTorch. No vLLM. Build docker/Dockerfile.base first.
+# Laya (laya-1.0), loaded in process with PyTorch. No vLLM. Build the torch 2.13 base first (docker/Dockerfile.base, TORCH_VERSION=2.13.0).
 #   docker build -f docker/Dockerfile.laya -t razorback16/openjev-laya .
 ARG BASE_IMAGE=razorback16/openjev-base:cu130-torch2.13
 FROM ${BASE_IMAGE}

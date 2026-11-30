@@ -5,7 +5,7 @@ GPUs and on Blackwell, and that measured them against Perplexity's own runtime. 
 work image, which has Perplexity's `pplx_decider` requirements and llm-compressor:
 
 ```bash
-docker build -f docker/Dockerfile.base --build-arg TORCH_VERSION=2.14.0 -t razorback16/openjev-base:cu130-torch2.14 .
+docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.14 .
 docker build -f scripts/decider/Dockerfile.quantize -t decider-work scripts/decider
 C=$(python -c "from huggingface_hub import snapshot_download as s; print(s('perplexity-ai/pplx-decider-v1.3', revision='1e8da83870a39a7213293b152d895c69ca8182e1'))")
 W="docker run --rm --gpus all -v $C:/ckpt:ro -v $PWD/scripts/decider:/w -v $HOME/models:/out decider-work python -I"

@@ -30,7 +30,8 @@ OpenJev is an independent project. It is not affiliated with or endorsed by Type
 | `d1-2b` | [d1-2B](https://huggingface.co/LiquidAI/d1-2B) by Liquid AI: LFM3-VL-2B, its questions read as a set | 1.9B | text and images, 8,192 tokens | up to 255 | `razorback16/openjev-d1:1.0.0` |
 
 OpenJev 0.7's models are no longer the default, and [codiv.ai](https://codiv.ai) no longer
-serves them. Their images still run them (`docker-compose.0.7.yml`):
+serves them. DiffusionGemma runs in OpenJev 1.0's image too ([Images](#images)); the others keep
+their 0.7 images (`docker-compose.0.7.yml`):
 
 | Model id | Model | Size | Input | Choices | Runs on |
 |---|---|---|---|---|---|
@@ -42,7 +43,8 @@ serves them. Their images still run them (`docker-compose.0.7.yml`):
 | `clef-1.0` | [Clef](https://huggingface.co/Cloudflare/clef) by Cloudflare: Qwen3.8-27B with a joint schema head, NVFP4 | 27B | text and images, 16,384 tokens | up to 255 | vLLM (NVIDIA Blackwell) |
 | `clef-flash-1.0` | [Clef-flash](https://huggingface.co/Cloudflare/clef-flash) by Cloudflare: Clef on Qwen3.5-9B, NVFP4 | 9B | text and images, 16,384 tokens | up to 255 | vLLM (NVIDIA Blackwell) |
 
-Their images: `razorback16/openjev:0.7.0` (DiffusionGemma), `openjev-laya:0.7.0`,
+Their images: `razorback16/openjev-diffusiongemma:1.0.0` (DiffusionGemma on vLLM 0.34; its 0.7
+image, `openjev-diffusiongemma:0.7.0` or `openjev:0.7.0`, still runs), `openjev-laya:0.7.0`,
 `openjev-verdict:0.7.0`, `openjev-clm:0.7.0`, `openjev-jevk5:0.7.1` and `openjev-clef:0.7.2`.
 `diffusiongemma-26b` is the same DiffusionGemma for [text generation](#text-generation). All
 0.7 weights are Apache-2.0. Laya, Verdict, CLM, JevK5 and Clef are other people's models: see
@@ -207,7 +209,7 @@ always have room. The MLX backend ignores `tools` and `logprobs` and does not re
 
 ## OpenJev 1.0
 
-OpenJev 1.0 runs two models in two containers. The `openjev` container serves
+OpenJev 1.0 runs two models in two containers. The `decider` container serves
 [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) on vLLM 0.34, as
 `openjev-1.0`, and passes `d1-2b` requests to the `d1` container, which runs
 [d1-2B](https://huggingface.co/LiquidAI/d1-2B) on llama.cpp's `llama-server`. So `:8080` serves
@@ -231,6 +233,30 @@ on Blackwell workstation GPUs (sm_120). So OpenJev 1.0 serves a quantization mad
 `OPENJEV_MODELS_DIR` (default `./models`) at `/models`. Make them with
 [`scripts/decider`](scripts/decider/README.md). With `OPENJEV_DECIDER_MODEL` empty, a GPU with
 60 GB or more serves the release's bf16 weights, downloaded on first start.
+
+### Images
+
+| Image | Serves |
+|---|---|
+| `razorback16/openjev:1.0.0` | `openjev-1.0`, or DiffusionGemma (`openjev-0.1` and `diffusiongemma-26b`) with `OPENJEV_BACKEND=diffusiongemma` |
+| `razorback16/openjev-decider:1.0.0` | the same image, `openjev-1.0` by default |
+| `razorback16/openjev-diffusiongemma:1.0.0` | the same image, DiffusionGemma by default |
+| `razorback16/openjev-d1:1.0.0` | `d1-2b`, on llama.cpp |
+| `razorback16/openjev-base:cu130-torch2.14` | CUDA 13, Python 3.12 and PyTorch 2.14, the base the vLLM image is built on |
+
+The first three are one build (`docker/Dockerfile`, targets `openjev`, `decider` and
+`diffusiongemma`) on one vLLM, so they share every layer; a container serves one model. A setup
+that ran `razorback16/openjev:0.7.0` runs DiffusionGemma on 1.0.0 with
+`OPENJEV_BACKEND=diffusiongemma` (0.7's name for it, `vllm`, still works); there `openjev-latest`
+and the Jev SDKs' names still mean DiffusionGemma, as in 0.7.
+
+To serve DiffusionGemma beside OpenJev 1.0 and d1 on one `:8080`, on GPUs with room for it (one
+RTX PRO 6000 does, two 24 GB GPUs do not), add `docker-compose.diffusiongemma.yml`. The decider
+container passes `openjev-0.1` and `diffusiongemma-26b` to it, text generation included:
+
+```bash
+OPENJEV_HARDWARE=rtxpro6000 docker compose -f docker-compose.yml -f docker-compose.diffusiongemma.yml up -d
+```
 
 ### Question layout
 
@@ -361,13 +387,15 @@ same `/v1/systemone`. Select one by hardware:
 You need an NVIDIA GPU with at least 24 GB of memory for the NVFP4 checkpoint. We tested on an
 RTX PRO 6000 Blackwell (sm_120).
 
-The prebuilt image [`razorback16/openjev`](https://hub.docker.com/r/razorback16/openjev) runs
-vLLM and the API server in one container, on CUDA 13. It pins the upstream vLLM commit below,
-with the two changes in [Caveats](#caveats).
+The image [`razorback16/openjev-diffusiongemma`](https://hub.docker.com/r/razorback16/openjev-diffusiongemma)
+runs vLLM and the API server in one container, on CUDA 13: from 1.0.0, vLLM 0.34, the vLLM of
+OpenJev 1.0's image (`razorback16/openjev:1.0.0` with `OPENJEV_BACKEND=diffusiongemma` is the same
+image), with the two changes in [Caveats](#caveats). Its 0.7.0 tag, also
+`razorback16/openjev:0.7.0`, has the October 2026 vLLM commit that OpenJev 0.7 shipped.
 
 ```bash
 git clone https://github.com/razorback16/openjev && cd openjev
-docker compose -f docker-compose.0.7.yml up -d   # OpenJev 0.7 on 127.0.0.1:8080 when the model is loaded
+docker compose -f docker-compose.0.7.yml up -d   # OpenJev 0.7, with Laya and Verdict, on 127.0.0.1:8080
 curl localhost:8080/v1/models
 ```
 
@@ -375,20 +403,24 @@ Or without compose:
 
 ```bash
 docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 \
-  -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev:0.7.0
+  -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.0
 ```
 
-The first start downloads the weights (about 18 GB) into `~/.cache/huggingface`. To build the
-images yourself, build the shared base first, then build them with compose:
+The first start downloads the weights (about 18 GB) into `~/.cache/huggingface`, and compiles
+FlashInfer's NVFP4 MoE kernels for your GPU (several minutes; mount `/root/.cache/flashinfer` to
+keep them). To build the images yourself, build the shared base first:
 
 ```bash
-docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.13 .
+docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.14 .
+docker build -f docker/Dockerfile --target diffusiongemma -t razorback16/openjev-diffusiongemma:1.0.0 .
+# the 0.7 images start from the torch 2.13 base
+docker build -f docker/Dockerfile.base --build-arg TORCH_VERSION=2.13.0 -t razorback16/openjev-base:cu130-torch2.13 .
 docker compose -f docker-compose.0.7.yml build
 ```
 
-Each image has its own Dockerfile in `docker/`, and all of them start from
-`docker/Dockerfile.base`. They share its CUDA, Python and PyTorch layers (about 8.7 GB on disk),
-so a server that runs DiffusionGemma, Laya and Verdict stores about 21 GB in total.
+The 0.7 images each have their own Dockerfile in `docker/` and start from the torch 2.13 base.
+They share its CUDA, Python and PyTorch layers (about 8.7 GB on disk), so a server that runs
+DiffusionGemma 0.7, Laya and Verdict stores about 21 GB in total.
 
 vLLM listens only inside the container.
 Set `OPENJEV_UPSTREAM` to use a vLLM server that you already run.
@@ -396,14 +428,12 @@ Set `OPENJEV_UPSTREAM` to use a vLLM server that you already run.
 Without Docker:
 
 ```bash
-git clone https://github.com/vllm-project/vllm && cd vllm
-VLLM_COMMIT=a3e0243b1c3ea313b902a43b0f6559fb4148ff81   # the commit the image pins
-git checkout $VLLM_COMMIT
+pip install vllm==0.34.0
+V=$(python -c "import importlib.util as u; print(u.find_spec('vllm').submodule_search_locations[0])")
 # a choice of more than 128 options needs a larger cap, as in the image
-sed -i 's/^MAX_LOGPROB_TOKEN_IDS = 128$/MAX_LOGPROB_TOKEN_IDS = 512/' vllm/sampling_params.py
+sed -i 's/^MAX_LOGPROB_TOKEN_IDS = 128$/MAX_LOGPROB_TOKEN_IDS = 512/' $V/sampling_params.py
 # bidirectional attention inside each image, as in the image
-python path/to/openjev/docker/patches/vision_prefix_lm.py vllm/model_executor/models/diffusion_gemma.py
-VLLM_USE_PRECOMPILED=1 VLLM_PRECOMPILED_WHEEL_COMMIT=$VLLM_COMMIT pip install -e .
+python path/to/openjev/docker/patches/vision_prefix_lm.py $V/model_executor/models/diffusion_gemma.py
 vllm serve nvidia/diffusiongemma-26B-A4B-it-NVFP4 --served-model-name dgemma \
   --diffusion-config '{"canvas_length": 64}' --max-logprobs 32 --enable-prefix-caching \
   --async-scheduling --attention-backend TRITON_ATTN \
@@ -735,7 +765,7 @@ that backend's section: [Apple silicon](#apple-silicon), [Small encoder models](
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OPENJEV_BACKEND` | `vllm` | `mlx` to run the model in-process on Apple silicon. `laya` or `verdict` for a [small encoder model](#small-encoder-models), `clm` for [CLM](#clm), `jevk5` for [JevK5](#jevk5), `clef` or `clef-flash` for [Clef](#clef) |
+| `OPENJEV_BACKEND` | `vllm` | `decider` for [OpenJev 1.0](#openjev-10), `d1` for d1-2B; `diffusiongemma` (or `vllm`) for DiffusionGemma on vLLM, `mlx` to run it in-process on Apple silicon. `laya` or `verdict` for a [small encoder model](#small-encoder-models), `clm` for [CLM](#clm), `jevk5` for [JevK5](#jevk5), `clef` or `clef-flash` for [Clef](#clef) |
 | `OPENJEV_MODEL_ROUTES` | unset | `name=url,...`: other OpenJev servers. A request for one of these model names goes to that server unchanged. |
 | `OPENJEV_FORWARD_TIMEOUT` | `300` | seconds before a request forwarded to another OpenJev server is a 503 |
 | `OPENJEV_UPSTREAM` | unset | external vLLM server URL. When set, the container does not start its own |
@@ -761,8 +791,8 @@ that backend's section: [Apple silicon](#apple-silicon), [Small encoder models](
 
 ## Caveats
 
-- The image pins upstream vLLM and makes two changes. A build fails if either change no longer
-  applies.
+- The vLLM image (vLLM 0.34, and DiffusionGemma's 0.7.0 image at an October 2026 commit) makes
+  two changes to vLLM for DiffusionGemma. A build fails if either change no longer applies.
   - It raises the limit of exact label ids per request from 128 to 512, for choices of up to
     255 options.
   - `docker/patches/vision_prefix_lm.py` gives image tokens bidirectional attention, as the

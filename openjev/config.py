@@ -35,7 +35,9 @@ class Settings:
     upstream: str = field(default_factory=lambda: _env("OPENJEV_UPSTREAM", "http://127.0.0.1:8000"))
     upstream_model: str = field(default_factory=lambda: _env("OPENJEV_UPSTREAM_MODEL", "dgemma"))
     tokenizer: str = field(default_factory=lambda: _env("OPENJEV_TOKENIZER", "nvidia/diffusiongemma-26B-A4B-it-NVFP4"))
-    backend: str = field(default_factory=lambda: _env("OPENJEV_BACKEND", "vllm"))
+    # diffusiongemma is DiffusionGemma on vLLM, whose 0.7 name vllm still works
+    backend: str = field(default_factory=lambda: {"diffusiongemma": "vllm"}.get(
+        b := _env("OPENJEV_BACKEND", "vllm"), b))
     mlx_model: str = field(default_factory=lambda: _env("OPENJEV_MLX_MODEL", "mlx-community/diffusiongemma-26B-A4B-it-4bit"))
     mlx_max_prompt: int = field(default_factory=lambda: int(_env("OPENJEV_MLX_MAX_PROMPT", "32768")))
     # MLX buffer pool ceiling, in GB. Unset leaves MLX alone, whose own default

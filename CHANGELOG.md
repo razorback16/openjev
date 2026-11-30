@@ -2,8 +2,10 @@
 
 ## 1.0.0 (2026-11-30)
 
-OpenJev 1.0 serves two new models, each in its own image: `openjev` 1.0.0 and `openjev-d1` 1.0.0.
-OpenJev 0.7's models keep their 0.7 images, unchanged (`docker-compose.0.7.yml`).
+OpenJev 1.0 serves two new models: `openjev-1.0` in the `openjev` 1.0.0 image and `d1-2b` in
+`openjev-d1` 1.0.0. The `openjev` image runs DiffusionGemma too, so a 0.7 setup moves up with
+`OPENJEV_BACKEND=diffusiongemma`. OpenJev 0.7's other models keep their 0.7 images, unchanged
+(`docker-compose.0.7.yml`).
 
 - `openjev-1.0` (`openjev-latest`): Perplexity's
   [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) (27B) on vLLM 0.34,
@@ -18,8 +20,25 @@ OpenJev 0.7's models keep their 0.7 images, unchanged (`docker-compose.0.7.yml`)
 - Settings for 2x RTX 3090, 2x RTX 4090 and 1x RTX PRO 6000 (`docker/hardware`), with W8A8 and
   FP8 quantizations made by `scripts/decider`. Measured agreement with Perplexity's runtime:
   98.2% to 98.6% of top answers in isolated mode, 99.3% in separate mode.
-- The main image (`docker/Dockerfile`) and `docker-compose.yml` are OpenJev 1.0's.
-  DiffusionGemma's image is built from `docker/Dockerfile.diffusiongemma`.
+- One vLLM image, `docker/Dockerfile`, on vLLM 0.34 and a new base,
+  `openjev-base:cu130-torch2.14`, serves both pplx-decider-v1.3 and DiffusionGemma.
+  `OPENJEV_BACKEND` picks the model a container serves: `decider` (the default) or
+  `diffusiongemma` (0.7's name, `vllm`, still works). It is published three times, the same
+  layers with another default: `openjev` and `openjev-decider` (pplx-decider-v1.3) and
+  `openjev-diffusiongemma` (DiffusionGemma).
+- DiffusionGemma moves from an October 2026 vLLM commit to vLLM 0.34, with the same two
+  changes; `docker/patches/vision_prefix_lm.py` follows the helper vLLM 0.34 moved. Its 0.7.0
+  image stays as `openjev-diffusiongemma:0.7.0` (and `openjev:0.7.0`), and
+  `docker/Dockerfile.diffusiongemma` still builds it. Measured against 0.7.0 on an RTX PRO 6000
+  (724 answers): the same JevBench public accuracy (81.4%); 95.9% of top answers agree, where
+  each version agrees with a rerun of itself on 98% to 98.5%; images agree 100%. Speed is the
+  same from 2k-token states up; states of about 50 tokens take 10 ms longer (40 ms instead of
+  30 ms at one request at a time).
+- `docker-compose.diffusiongemma.yml` adds DiffusionGemma to `docker-compose.yml`: the decider
+  container passes `openjev-0.1` and `diffusiongemma-26b` to it, so one `:8080` serves every model.
+- A container that routes a text model to another container passes `/v1/chat/completions` through
+  too, streams included.
+- `docker-compose.yml` is OpenJev 1.0's; `docker-compose.0.7.yml` runs the 0.7 images.
 
 ## 0.7.2 (2026-10-12)
 

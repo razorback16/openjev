@@ -1,8 +1,11 @@
-# The base of all three OpenJev images: CUDA runtime, Python 3.12 and PyTorch.
-#   docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.13 .
-# every image in docker/ starts FROM it (OpenJev 1.0's docker/Dockerfile and d1's excepted: 1.0
-# needs torch 2.14, below; d1 is llama.cpp's image), so a
-# server that runs all three pulls and stores these layers (about 8.7 GB) once.
+# The base of the OpenJev images: CUDA runtime, Python 3.12 and PyTorch. Two tags:
+#   docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.14 .
+#       OpenJev 1.0's vLLM image (docker/Dockerfile)
+#   docker build -f docker/Dockerfile.base --build-arg TORCH_VERSION=2.13.0 \
+#       -t razorback16/openjev-base:cu130-torch2.13 .
+#       the 0.7 images: laya, verdict, clm, jevk5, clef
+# d1's image starts from llama.cpp's instead. Images on one tag share its layers (about 9 GB), so
+# a server that runs several of them stores these once.
 # Tag it by what it holds, not by the OpenJev version: a new tag only when CUDA or torch moves.
 #
 # The CUDA base image carries only the driver shims. torch's wheel brings its own CUDA 13.0
@@ -16,10 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git curl ca-certificates gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.8 /uv /usr/local/bin/uv
-# The version vLLM pins. The encoder models accept it too. OpenJev 1.0 (docker/Dockerfile)
-# runs vLLM 0.34 on torch 2.14:
-#   docker build -f docker/Dockerfile.base --build-arg TORCH_VERSION=2.14.0 \
-#       -t razorback16/openjev-base:cu130-torch2.14 .
-ARG TORCH_VERSION=2.13.0
+# vLLM 0.34 (OpenJev 1.0) pins 2.14; the 0.7 images' vLLM commits pin 2.13
+ARG TORCH_VERSION=2.14.0
 RUN uv venv --python 3.12 /opt/venv \
     && uv pip install --python /opt/venv/bin/python --no-cache torch==${TORCH_VERSION}

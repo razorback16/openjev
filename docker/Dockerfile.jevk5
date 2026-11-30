@@ -1,5 +1,5 @@
 # JevK5 (jevk5-0.3): vLLM serves alibiserikbay/JevK5 (Qwen3.5-4B, bf16) on 127.0.0.1:8000, and the
-# API server reads each question's answer letters from it. Build docker/Dockerfile.base first.
+# API server reads each question's answer letters from it. Build the torch 2.13 base first (docker/Dockerfile.base, TORCH_VERSION=2.13.0).
 #   docker build -f docker/Dockerfile.jevk5 -t razorback16/openjev-jevk5 .
 #
 # vLLM is the same commit as docker/Dockerfile.diffusiongemma's, without its DiffusionGemma patches: a read asks

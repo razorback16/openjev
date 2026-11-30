@@ -1,6 +1,6 @@
 # Clef and Clef-flash (clef-1.0, clef-flash-1.0): vLLM runs inside the API server as a pooling
 # model, with Cloudflare's joint schema head in the pooler (openjev.clef_vllm). Build
-# docker/Dockerfile.base first.
+# the torch 2.13 base first (docker/Dockerfile.base, TORCH_VERSION=2.13.0).
 #   docker build -f docker/Dockerfile.clef -t razorback16/openjev-clef .
 # OPENJEV_BACKEND picks the model: clef-flash (the default here) or clef.
 #
