@@ -201,14 +201,14 @@ ENCODER_MODELS = {
     "decider": {"name": "openjev-1.0",
                 "description": "OpenJev 1.0: Perplexity's pplx-decider-v1.3 (huggingface.co/perplexity-ai/"
                                "pplx-decider-v1.3, Apache-2.0), Qwen3.8-27B with noncausal full attention and an "
-                               "answer-code readout, one sequence per question, on vLLM. Text and images, "
-                               "32,768 tokens.",
-                "release_date": "2026-12-01"},
+                               "answer-code readout, on vLLM. The state is read once for all of a request's questions "
+                               "(Perplexity's isolated layout). Text and images, 32,768 tokens.",
+                "release_date": "2026-11-30"},
     "d1": {"name": "d1-2b",
            "description": "d1-2B by Liquid AI (huggingface.co/LiquidAI/d1-2B, LFM Open License v1.0): a 1.9B decision "
                           "model on LFM3-VL-2B that reads every question in one forward pass, here its Q8_0 GGUF "
-                          "(LiquidAI/d1-2B-GGUF) on llama.cpp. Text and images.",
-           "release_date": "2026-12-01"},
+                          "(LiquidAI/d1-2B-GGUF) on llama.cpp. Text and images, 8,192 tokens.",
+           "release_date": "2026-11-30"},
 }
 # The backend that answers to openjev-latest besides its own name
 LATEST_BACKEND = "decider"
