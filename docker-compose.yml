@@ -9,6 +9,7 @@
 # instead of the state once for all of them (isolated, the default). A quantized checkpoint
 # (the 24 GB GPUs' W8A8, or NVFP4) is a local directory under OPENJEV_MODELS_DIR, mounted at /models.
 # OpenJev 0.7's models (DiffusionGemma, Laya, Verdict, CLM, JevK5, Clef) are docker-compose.0.7.yml.
+# OPENJEV_D1=d1-3b serves Liquid AI's d1-3B (3.1B, 32,768 tokens) in place of d1-2B.
 # To build the images, build the torch 2.14 base first (see docker/Dockerfile).
 x-gpu: &gpu
   resources:
@@ -22,7 +23,7 @@ services:
     env_file: docker/hardware/${OPENJEV_HARDWARE:?set OPENJEV_HARDWARE to rtx3090x2, rtx4090x2 or rtxpro6000}.env
     environment:
       OPENJEV_DECIDER_MODE: ${OPENJEV_DECIDER_MODE:-isolated}
-      OPENJEV_MODEL_ROUTES: d1-2b=http://d1:8080
+      OPENJEV_MODEL_ROUTES: ${OPENJEV_D1:-d1-2b}=http://d1:8080
       OPENJEV_API_KEY: ${OPENJEV_API_KEY:-}
       OPENJEV_ORIGIN_SECRET: ${OPENJEV_ORIGIN_SECRET:-}
       HF_TOKEN: ${HF_TOKEN:-}
@@ -41,6 +42,7 @@ services:
     image: razorback16/openjev-d1:1.0.0
     env_file: docker/hardware/${OPENJEV_HARDWARE:?set OPENJEV_HARDWARE}.env
     environment:
+      OPENJEV_BACKEND: ${OPENJEV_D1:-d1-2b}
       # the decider container forwards the caller's key and origin secret, so these match it
       OPENJEV_API_KEY: ${OPENJEV_API_KEY:-}
       OPENJEV_ORIGIN_SECRET: ${OPENJEV_ORIGIN_SECRET:-}

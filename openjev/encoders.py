@@ -685,7 +685,7 @@ TOO_LONG = re.compile(r"input \((\d+) tokens\) is too large.*?batch size: (\d+)"
 
 
 class D1Engine(ClefEngine):
-    """d1-2B by Liquid AI on llama.cpp's llama-server at OPENJEV_UPSTREAM, which reads d1's
+    """d1-2B by Liquid AI (d1-3B below) on llama.cpp's llama-server at OPENJEV_UPSTREAM, which reads d1's
     decisions itself (POST /v1/systemone, llama.cpp b11960 and newer): all of a request's
     questions in one pass over the state and the images. OpenJev checks the request with its own
     schema and errors, and passes the questions on as the caller wrote them."""
@@ -739,6 +739,12 @@ def decode_image(part):
     return Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")  # a GIF reads as its first frame
 
 
+class D13BEngine(D1Engine):
+    """d1-3B by Liquid AI (on LFM2.5-VL-3B, 32,768 tokens), served like d1-2B."""
+
+    model_name = "d1-3b"
+
+
 ENGINES = {"laya": LayaEngine, "verdict": VerdictEngine, "clm": ClmEngine, "jevk5": JevK5Engine,
            "clef": ClefEngine, "clef-flash": ClefFlashEngine, "decider": DeciderEngine,
-           "d1": D1Engine}
+           "d1": D1Engine, "d1-3b": D13BEngine}

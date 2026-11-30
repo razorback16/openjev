@@ -868,3 +868,23 @@ def test_d1_request_over_the_batch_is_a_400(d1_client):
     r = d1_client.post("/v1/systemone", json=dict(REQUEST, model="d1-2b", state="over the batch"))
     assert r.status_code == 400, r.text
     assert "9001 tokens, more than the 8192" in r.text
+
+
+def test_d1_3b_is_served_under_its_own_name(monkeypatch):
+    class StubD13B(encoders.D13BEngine):
+        async def start(self):
+            self.http = httpx.AsyncClient(base_url="http://d1", transport=httpx.MockTransport(
+                lambda req: httpx.Response(200, json={"answers": {"urgent": {"type": "noul", "noul": 0.8}},
+                                                      "usage": {"input_tokens": 9, "output_tokens": 0}})))
+
+    monkeypatch.setitem(encoders.ENGINES, "d1-3b", StubD13B)
+    with TestClient(create_app(Settings(backend="d1-3b", warmup=False))) as c:
+        assert [m["name"] for m in c.get("/v1/models").json()["models"]] == ["d1-3b"]
+        body = {"model": "d1-3b", "state": "x", "questions": {"urgent": {"type": "noul", "instructions": "?"}}}
+        assert c.post("/v1/systemone", json=body).json()["model"] == "d1-3b"
+        assert c.post("/v1/systemone", json=dict(body, model="d1-2b")).status_code == 400
+
+
+def test_d1_2b_backend_name(monkeypatch):
+    monkeypatch.setenv("OPENJEV_BACKEND", "d1-2b")
+    assert Settings().backend == "d1"

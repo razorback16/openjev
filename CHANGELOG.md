@@ -17,6 +17,9 @@ OpenJev 1.0 serves two new models: `openjev-1.0` in the `openjev` 1.0.0 image an
   reading each question on its own (`separate`, still available).
 - `d1-2b`: Liquid AI's [d1-2B](https://huggingface.co/LiquidAI/d1-2B) on llama.cpp's
   `llama-server`, which reads all of a request's questions in one pass.
+- `d1-3b`: Liquid AI's [d1-3B](https://huggingface.co/LiquidAI/d1-3B) (3.1B, LFM2.5-VL-3B,
+  32,768 tokens) in the same `openjev-d1` image, with `OPENJEV_BACKEND=d1-3b`
+  (`OPENJEV_D1=d1-3b` in compose).
 - Settings for 2x RTX 3090, 2x RTX 4090 and 1x RTX PRO 6000 (`docker/hardware`), with W8A8 and
   FP8 quantizations made by `scripts/decider`. Measured agreement with Perplexity's runtime:
   98.2% to 98.6% of top answers in isolated mode, 99.3% in separate mode.

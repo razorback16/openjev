@@ -35,8 +35,9 @@ class Settings:
     upstream: str = field(default_factory=lambda: _env("OPENJEV_UPSTREAM", "http://127.0.0.1:8000"))
     upstream_model: str = field(default_factory=lambda: _env("OPENJEV_UPSTREAM_MODEL", "dgemma"))
     tokenizer: str = field(default_factory=lambda: _env("OPENJEV_TOKENIZER", "nvidia/diffusiongemma-26B-A4B-it-NVFP4"))
-    # diffusiongemma is DiffusionGemma on vLLM, whose 0.7 name vllm still works
-    backend: str = field(default_factory=lambda: {"diffusiongemma": "vllm"}.get(
+    # diffusiongemma is DiffusionGemma on vLLM, whose 0.7 name vllm still works;
+    # d1-2b is d1-2B, whose backend is d1
+    backend: str = field(default_factory=lambda: {"diffusiongemma": "vllm", "d1-2b": "d1"}.get(
         b := _env("OPENJEV_BACKEND", "vllm"), b))
     mlx_model: str = field(default_factory=lambda: _env("OPENJEV_MLX_MODEL", "mlx-community/diffusiongemma-26B-A4B-it-4bit"))
     mlx_max_prompt: int = field(default_factory=lambda: int(_env("OPENJEV_MLX_MAX_PROMPT", "32768")))
@@ -75,7 +76,7 @@ class Settings:
     gen_max_inflight: int = field(default_factory=lambda: int(_env("OPENJEV_GEN_MAX_INFLIGHT", "8")))
     gen_max_queue: int = field(default_factory=lambda: int(_env("OPENJEV_GEN_MAX_QUEUE", "32")))
     gen_max_tokens: int = field(default_factory=lambda: int(_env("OPENJEV_GEN_MAX_TOKENS", "8192")))
-    # The encoder backends (OPENJEV_BACKEND=laya, verdict, clm, jevk5, clef, clef-flash, decider or d1). OPENJEV_DEVICE empty picks CUDA when present.
+    # The encoder backends (OPENJEV_BACKEND=laya, verdict, clm, jevk5, clef, clef-flash, decider, d1 or d1-3b). OPENJEV_DEVICE empty picks CUDA when present.
     laya_model: str = field(default_factory=lambda: _env("OPENJEV_LAYA_MODEL", "convaiinnovations/laya-typed-decisions"))
     verdict_model: str = field(default_factory=lambda: _env("OPENJEV_VERDICT_MODEL", "heman10x/rlcd-modernbert-151m"))
     device: str = field(default_factory=lambda: _env("OPENJEV_DEVICE", ""))
@@ -211,6 +212,11 @@ ENCODER_MODELS = {
                           "model on LFM3-VL-2B that reads every question in one forward pass, here its Q8_0 GGUF "
                           "(LiquidAI/d1-2B-GGUF) on llama.cpp. Text and images, 8,192 tokens.",
            "release_date": "2026-11-30"},
+    "d1-3b": {"name": "d1-3b",
+              "description": "d1-3B by Liquid AI (huggingface.co/LiquidAI/d1-3B, LFM Open License v1.0): a 3.1B decision "
+                             "model on LFM2.5-VL-3B that reads every question in one forward pass, here its Q8_0 GGUF "
+                             "(LiquidAI/d1-3B-GGUF) on llama.cpp. Text and images, up to 32,768 tokens.",
+              "release_date": "2026-11-30"},
 }
 # The backend that answers to openjev-latest besides its own name
 LATEST_BACKEND = "decider"

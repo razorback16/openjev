@@ -7,6 +7,8 @@
 set -euo pipefail
 # OPENJEV_BACKEND=diffusiongemma names DiffusionGemma; vllm, its 0.7 name, still works
 [[ "${OPENJEV_BACKEND:-}" == diffusiongemma ]] && export OPENJEV_BACKEND=vllm
+# d1-2b names d1-2B, whose backend is d1
+[[ "${OPENJEV_BACKEND:-}" == d1-2b ]] && export OPENJEV_BACKEND=d1
 
 if [[ -n "${OPENJEV_UPSTREAM:-}" ]]; then
   exec python -m openjev
@@ -16,27 +18,33 @@ if [[ "${OPENJEV_BACKEND:-vllm}" =~ ^(clef|clef-flash|decider)$ ]]; then
   exec python -m openjev
 fi
 
-if [[ "${OPENJEV_BACKEND:-vllm}" == d1 ]]; then
-  # d1-2B on llama.cpp's llama-server, which answers /v1/systemone itself. A request is read in
-  # one micro-batch (its attention is not causal), so OPENJEV_D1_BATCH is the longest request in
-  # tokens (8192: a picture's full 4,096 tokens and a long state); it also sizes the compute
-  # buffer, about 1.2 GB at 8192. OPENJEV_D1_SLOTS requests run side by side.
+if [[ "${OPENJEV_BACKEND:-vllm}" =~ ^(d1|d1-3b)$ ]]; then
+  # d1-2B (d1) or d1-3B (d1-3b) on llama.cpp's llama-server, which answers /v1/systemone itself.
+  # A request is read in one micro-batch (its attention is not causal), so OPENJEV_D1_BATCH is the
+  # longest request in tokens (8192: a picture's full 4,096 tokens and a long state; d1-3B reads
+  # up to 32768); it also sizes the compute buffer, about 1.2 GB at 8192 for d1-2B.
+  # OPENJEV_D1_SLOTS requests run side by side.
   # OPENJEV_D1_SPLIT=tensor splits d1 over all the container's GPUs (llama.cpp's tensor mode),
   # as beside OpenJev 1.0 on the desktop's two 3090s; OPENJEV_D1_TENSOR_SPLIT weights it.
-  REPO="${OPENJEV_D1_REPO:-LiquidAI/d1-2B-GGUF}" QUANT="${OPENJEV_D1_QUANT:-Q8_0}"
-  REV="${OPENJEV_D1_REVISION:-4a181094d1b6addfaa3a0956f78e7ab2aa406a0c}"
-  read -r MODEL MMPROJ < <(python - "$REPO" "$QUANT" "$REV" <<'PY'
+  if [[ "$OPENJEV_BACKEND" == d1-3b ]]; then
+    NAME=d1-3B ALIAS=d1-3b DEFAULT_REV=bb1e436ea78eb96a3f1acb6da865f70c2fbeb563
+  else
+    NAME=d1-2B ALIAS=d1-2b DEFAULT_REV=4a181094d1b6addfaa3a0956f78e7ab2aa406a0c
+  fi
+  REPO="${OPENJEV_D1_REPO:-LiquidAI/$NAME-GGUF}" QUANT="${OPENJEV_D1_QUANT:-Q8_0}"
+  REV="${OPENJEV_D1_REVISION:-$DEFAULT_REV}"
+  read -r MODEL MMPROJ < <(python - "$REPO" "$NAME" "$QUANT" "$REV" <<'PY'
 import sys
 from huggingface_hub import hf_hub_download
-repo, quant, rev = sys.argv[1:]
-print(hf_hub_download(repo, f"d1-2B-{quant}.gguf", revision=rev),
-      hf_hub_download(repo, "mmproj-d1-2B-Q8_0.gguf", revision=rev))
+repo, name, quant, rev = sys.argv[1:]
+print(hf_hub_download(repo, f"{name}-{quant}.gguf", revision=rev),
+      hf_hub_download(repo, f"mmproj-{name}-Q8_0.gguf", revision=rev))
 PY
 )
   SLOTS="${OPENJEV_D1_SLOTS:-8}" BATCH="${OPENJEV_D1_BATCH:-8192}"
   SPLIT=(--split-mode "${OPENJEV_D1_SPLIT:-none}")
   [[ -n "${OPENJEV_D1_TENSOR_SPLIT:-}" ]] && SPLIT+=(--tensor-split "$OPENJEV_D1_TENSOR_SPLIT")
-  /app/llama-server -m "$MODEL" --mmproj "$MMPROJ" --alias d1-2b --host 127.0.0.1 --port 8000 \
+  /app/llama-server -m "$MODEL" --mmproj "$MMPROJ" --alias "$ALIAS" --host 127.0.0.1 --port 8000 \
     -ngl 999 -b "$BATCH" -ub "$BATCH" -np "$SLOTS" -c $((SLOTS * BATCH)) "${SPLIT[@]}" \
     -fa on -ctk q8_0 -ctv q8_0 ${OPENJEV_LLAMA_ARGS:-} &
   LLAMA=$!

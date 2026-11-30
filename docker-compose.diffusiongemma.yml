@@ -13,7 +13,7 @@ services:
   decider:
     environment:
       OPENJEV_GPU_UTIL: ${OPENJEV_DECIDER_GPU_UTIL:-0.5}
-      OPENJEV_MODEL_ROUTES: d1-2b=http://d1:8080,openjev-0.1=http://diffusiongemma:8080,diffusiongemma-26b=http://diffusiongemma:8080
+      OPENJEV_MODEL_ROUTES: ${OPENJEV_D1:-d1-2b}=http://d1:8080,openjev-0.1=http://diffusiongemma:8080,diffusiongemma-26b=http://diffusiongemma:8080
 
   diffusiongemma:
     build: {context: ., dockerfile: docker/Dockerfile, target: diffusiongemma}
