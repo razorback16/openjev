@@ -238,7 +238,12 @@ def create_app(settings=None, tokenizer=None):
         return response
 
     @app.get("/health")
-    async def health():
+    async def health(request: Request):
+        # a vLLM engine that died (a CUDA OOM, say) leaves the API server up: report it, so the
+        # container's healthcheck fails and it can be restarted
+        llm = getattr(getattr(request.app.state, "engine", None), "engine", None)
+        if getattr(llm, "errored", False):
+            return JSONResponse({"status": "engine_dead"}, status_code=503)
         return {"status": "ok"}
 
     @app.get("/v1/models")

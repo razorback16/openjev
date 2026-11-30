@@ -545,3 +545,287 @@ def test_clef_schema_layout():
 
     q = SimpleNamespace(question_type=1, question_span=(5, 9), option_spans=((10, 12), (13, 15)))
     assert schema_layout(SimpleNamespace(questions=(q,))) == [[1, [5, 9], [[10, 12], [13, 15]]]]
+
+
+# ---------------------------------------------------------------------------- OpenJev 1.0 (Decider)
+
+class StubDeciderProtocol:
+    """pplx_decider.protocol as far as DeciderEngine uses it: plan() makes one sequence per
+    question (separate mode) of 10 tokens plus one per option, every token the question's index,
+    and keeps the requests."""
+
+    class RequestError(ValueError):
+        pass
+
+    class LengthError(ValueError):
+        pass
+
+    def __init__(self):
+        self.requests = []
+
+    def plan(self, request, max_length, mode):
+        import torch
+
+        self.requests.append(request)
+        if mode == "isolated":  # one sequence: 4 state tokens, then each question's block
+            keys, counts, ids, markers = [], [], [-1] * 4, []
+            for index, (key, q) in enumerate(request["questions"].items()):
+                keys.append(key)
+                counts.append(2 if q["type"] == "noul" else len(q["criteria"]))
+                ids += [index] * 3
+                markers.append(len(ids) - 1)
+            return [SimpleNamespace(keys=tuple(keys), counts=tuple(counts), length=len(ids),
+                                    input_ids=torch.tensor(ids), markers=torch.tensor(markers))]
+        assert mode == "separate"
+        out = []
+        for index, (key, q) in enumerate(request["questions"].items()):
+            count = 2 if q["type"] == "noul" else len(q["criteria"])
+            length = 10 + count
+            if length > max_length:
+                raise self.LengthError(f"Question {key!r} needs {length} tokens")
+            out.append(SimpleNamespace(keys=(key,), counts=(count,), length=length,
+                                       input_ids=torch.full((length,), index)))
+        return out
+
+
+class StubDeciderLLM:
+    """Readout logits whose softmax at temperature 2 is a fixed distribution for each of
+    REQUEST's questions, in Decider's option order (a noul's false first)."""
+    P = [[0.3, 0.6, 0.1], [0.1, 0.2, 0.7], [0.2, 0.8]]
+
+    def __init__(self):
+        self.params, self.prompts = [], []
+
+    async def encode(self, prompt, params, request_id):
+        import torch
+
+        self.params.append(params)
+        self.prompts.append(prompt)
+
+        def row(index):
+            logits = torch.full((255,), -50.0)
+            if index >= 0:
+                p = self.P[index]
+                logits[:len(p)] = 2 * torch.log(torch.tensor(p))
+            return logits
+
+        ids = prompt["prompt_token_ids"]
+        if params.task == "token_classify":  # a row at every token
+            yield SimpleNamespace(outputs=SimpleNamespace(data=torch.stack([row(i) for i in ids])))
+        else:
+            yield SimpleNamespace(outputs=SimpleNamespace(data=row(ids[0])))
+
+    def shutdown(self):
+        pass
+
+
+@pytest.fixture(params=["separate"])
+def decider_client(monkeypatch, request):
+    pytest.importorskip("torch")
+    monkeypatch.setitem(sys.modules, "vllm", SimpleNamespace(PoolingParams=SimpleNamespace))
+    proto = StubDeciderProtocol()
+
+    class StubDecider(encoders.DeciderEngine):
+        async def start(self):
+            self.proto, self.encoder, self.engine = proto, proto, StubDeciderLLM()
+            self.temperature, self.pad_ids = 2.0, frozenset()
+
+    monkeypatch.setitem(encoders.ENGINES, "decider", StubDecider)
+    settings = Settings(backend="decider", warmup=False, decider_max_tokens=100, decider_mode=request.param)
+    with TestClient(create_app(settings)) as c:
+        c.proto = proto
+        yield c
+
+
+def test_decider_reads_each_question_on_its_own(decider_client):
+    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-1.0"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["model"] == "openjev-1.0"
+    assert body["usage"] == {"input_tokens": 13 + 13 + 12, "output_tokens": 0}
+    a = body["answers"]
+    assert a["team"]["probabilities"] == {"outage": pytest.approx(0.3), "billing": pytest.approx(0.6),
+                                          "feature": pytest.approx(0.1)}
+    assert a["tone"]["score"] == pytest.approx(0.2 + 2 * 0.7)
+    assert a["urgent"]["noul"] == pytest.approx(0.8)  # Decider's [false, true] read back as P(true)
+    engine = decider_client.app.state.engine.engine
+    assert len(engine.params) == 3 and all(p.task == "classify" and not p.use_activation for p in engine.params)
+    (sent,) = decider_client.proto.requests
+    assert sent["questions"]["team"] == {"type": "choice", "instructions": "Which team should handle it?",
+                                         "criteria": REQUEST["questions"]["team"]["criteria"]}
+    assert sent["questions"]["urgent"]["criteria"] == {}  # Decider's own defaults
+
+
+@pytest.mark.parametrize("decider_client", ["isolated"], indirect=True)
+def test_decider_isolated_reads_the_state_once(decider_client):
+    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-1.0"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["usage"] == {"input_tokens": 4 + 3 * 3, "output_tokens": 0}
+    a = body["answers"]
+    assert a["team"]["probabilities"]["billing"] == pytest.approx(0.6)
+    assert a["tone"]["score"] == pytest.approx(0.2 + 2 * 0.7)
+    assert a["urgent"]["noul"] == pytest.approx(0.8)
+    (params,) = decider_client.app.state.engine.engine.params  # one sequence, read at its markers
+    assert params.task == "token_classify"
+
+
+def test_decider_mode_defaults_to_isolated(monkeypatch):
+    monkeypatch.delenv("OPENJEV_DECIDER_MODE", raising=False)
+    assert Settings().decider_mode == "isolated"
+    monkeypatch.setenv("OPENJEV_DECIDER_MODE", "separate")
+    assert Settings().decider_mode == "separate"
+
+
+def test_isolated_layout():
+    np = pytest.importorskip("numpy")
+    pytest.importorskip("torch")
+    from openjev.decider_isolated import build_layout
+
+    S, M = 7, 9
+    # a state of 4 tokens (its last the separator), questions of 3 and 2; then a one-question sequence
+    ids = np.array([1, 2, 3, S, 4, 5, M, 6, M, 1, S, 2, 3, M])
+    L = build_layout(ids, [0, 9, 14], S, M, False, "cpu")
+    assert L.cu_seg.tolist() == [0, 4, 7, 9, 14] and L.block_seg.tolist() == [False, True, True, False]
+    assert L.b_idx.tolist() == [4, 5, 6, 7, 8] and L.cu_b.tolist() == [0, 3, 5]
+    assert L.b_ctx_seg.tolist() == [0, 0] and L.b_ctx_end.tolist() == [4, 4]  # both from the state
+    assert L.cu_q_ctx.tolist() == [0, 5] and L.ctx_idx.tolist() == [0, 1, 2, 3] and L.cu_k_ctx.tolist() == [0, 4]
+    # the convolution redoes each segment's first tokens: question 2's follow the state, not question 1
+    fixes = dict(zip(L.fix_tok.tolist(), L.fix_prev.T.tolist()))
+    assert fixes[7] == [3, 2, 1] and fixes[8] == [7, 3, 2] and fixes[0] == [14, 14, 14] and fixes[10] == [9, 14, 14]
+    assert (L.pos_last + L.pos_off).tolist() == [4, 5, 6, 4, 5]
+    assert build_layout(ids[9:], [0, 5], S, M, False, "cpu") is None  # one question: vLLM's own
+
+
+def test_decider_answers_to_openjev_latest(decider_client):
+    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-latest"))
+    assert r.status_code == 200, r.text
+    assert r.json()["model"] == "openjev-1.0"
+    names = [m["name"] for m in decider_client.get("/v1/models").json()["models"]]
+    assert names[:2] == ["openjev-latest", "openjev-1.0"]
+
+
+def test_decider_question_over_the_context_is_a_400(decider_client):
+    q = {"c": {"type": "choice", "instructions": "Which?", "criteria": {f"o{i}": "x" for i in range(95)}}}
+    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-1.0", questions=q))
+    assert r.status_code == 400
+    assert "needs 105 tokens" in json.dumps(r.json())
+
+
+def test_decider_refuses_steps(decider_client):
+    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-1.0", steps=4))
+    assert r.status_code == 400
+
+
+def test_decider_protocol_is_the_checkpoints_own(tmp_path):
+    src = tmp_path / "source" / "src" / "pplx_decider"
+    src.mkdir(parents=True)
+    (src / "__init__.py").write_text("raise ImportError('the reference model is not imported')\n")
+    (src / "types.py").write_text("CODE = 'A'\n")
+    (src / "protocol.py").write_text("from .types import CODE\nMARKER = '<|fim_suffix|>' + CODE\n")
+    sys.modules.pop("openjev_pplx_decider", None)
+    sys.modules.pop("openjev_pplx_decider.protocol", None)
+    sys.modules.pop("openjev_pplx_decider.types", None)
+    try:
+        assert encoders.decider_protocol(tmp_path).MARKER == "<|fim_suffix|>A"
+    finally:
+        for name in ("openjev_pplx_decider", "openjev_pplx_decider.protocol", "openjev_pplx_decider.types"):
+            sys.modules.pop(name, None)
+
+
+def test_decider_plugin_accepts_format_2(monkeypatch, tmp_path):
+    from openjev import decider_plugin
+
+    seen = []
+
+    class D3Config:
+        @staticmethod
+        def verify_and_update_model_config(model_config):
+            decision = model_config.hf_config.decision_config
+            if decision.get("format_version") != 1:
+                raise ValueError("unsupported format_version")
+            seen.append(dict(decision))
+
+    models_config = SimpleNamespace(MODELS_CONFIG_MAP={"D3ForSequenceClassification": D3Config})
+    for name in ("vllm", "vllm.model_executor", "vllm.model_executor.models"):
+        monkeypatch.setitem(sys.modules, name, SimpleNamespace())
+    sys.modules["vllm.model_executor.models"].config = models_config
+    monkeypatch.setitem(sys.modules, "vllm.model_executor.models.config", models_config)
+    decider_plugin.accept_format_2()
+    decider_plugin.accept_format_2()  # once only
+    patched = models_config.MODELS_CONFIG_MAP["D3ForSequenceClassification"]
+    assert patched.__mro__[1] is D3Config
+
+    (tmp_path / "joint_config.json").write_text(json.dumps({"version": 4}))
+    decision = {"format_version": 2, "codes": ["A"], "token_ids": [32]}
+    mc = SimpleNamespace(model=str(tmp_path), hf_config=SimpleNamespace(decision_config=decision))
+    patched.verify_and_update_model_config(mc)
+    assert seen == [{**decision, "format_version": 1}]
+    assert mc.hf_config.decision_config is decision  # restored
+
+    (tmp_path / "joint_config.json").write_text(json.dumps({"version": 3}))
+    with pytest.raises(ValueError, match="protocol version 4"):
+        patched.verify_and_update_model_config(mc)
+    # format 1 goes to vLLM's own check unchanged
+    mc.hf_config.decision_config = {"format_version": 1}
+    patched.verify_and_update_model_config(mc)
+    assert seen[-1] == {"format_version": 1}
+
+
+# ---------------------------------------------------------------------------- d1-2B (llama.cpp)
+
+@pytest.fixture
+def d1_client(monkeypatch):
+    sent = []
+
+    def handler(request):
+        body = json.loads(request.content)
+        sent.append(body)
+        if body["state"] == "too long":
+            return httpx.Response(400, json={"error": {"code": 400, "message": "the request exceeds the context",
+                                                       "type": "invalid_request_error"}})
+        if body["state"] == "over the batch":
+            return httpx.Response(500, json={"error": {"code": 500, "type": "server_error", "message":
+                "input (9001 tokens) is too large to process. increase the physical batch size (current batch size: 8192)"}})
+        answers = {"team": {"type": "choice", "probabilities": {"billing": 0.6, "outage": 0.3, "feature": 0.1}},
+                   "tone": {"type": "score", "probabilities": {"2": 0.7, "0": 0.1, "1": 0.2}},
+                   "urgent": {"type": "noul", "noul": 0.8}}
+        return httpx.Response(200, json={"model": "/m/d1.gguf", "answers": {k: answers[k] for k in body["questions"]},
+                                         "usage": {"input_tokens": 111, "output_tokens": 0}})
+
+    class StubD1(encoders.D1Engine):
+        async def start(self):
+            self.http = httpx.AsyncClient(base_url="http://d1", transport=httpx.MockTransport(handler))
+
+    monkeypatch.setitem(encoders.ENGINES, "d1", StubD1)
+    with TestClient(create_app(Settings(backend="d1", warmup=False))) as c:
+        c.sent = sent
+        yield c
+
+
+def test_d1_answers_in_the_callers_option_order(d1_client):
+    r = d1_client.post("/v1/systemone", json=dict(REQUEST, model="d1-2b"))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["model"] == "d1-2b"
+    assert body["usage"] == {"input_tokens": 111, "output_tokens": 0}
+    a = body["answers"]
+    assert list(a["team"]["probabilities"]) == ["outage", "billing", "feature"]
+    assert a["team"]["probabilities"]["billing"] == pytest.approx(0.6)
+    assert a["tone"]["score"] == pytest.approx(0.2 + 2 * 0.7)
+    assert a["urgent"]["noul"] == pytest.approx(0.8)
+    (sent,) = d1_client.sent  # one pass for all the questions
+    assert sent["questions"]["urgent"] == {"type": "noul", "criteria": {},
+                                           "instructions": "Does the customer need a reply within the hour?"}
+
+
+def test_d1_upstream_errors_are_400s(d1_client):
+    r = d1_client.post("/v1/systemone", json=dict(REQUEST, model="d1-2b", state="too long"))
+    assert r.status_code == 400
+    assert "exceeds the context" in r.text
+
+
+def test_d1_request_over_the_batch_is_a_400(d1_client):
+    r = d1_client.post("/v1/systemone", json=dict(REQUEST, model="d1-2b", state="over the batch"))
+    assert r.status_code == 400, r.text
+    assert "9001 tokens, more than the 8192" in r.text

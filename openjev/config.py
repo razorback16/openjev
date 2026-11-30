@@ -73,7 +73,7 @@ class Settings:
     gen_max_inflight: int = field(default_factory=lambda: int(_env("OPENJEV_GEN_MAX_INFLIGHT", "8")))
     gen_max_queue: int = field(default_factory=lambda: int(_env("OPENJEV_GEN_MAX_QUEUE", "32")))
     gen_max_tokens: int = field(default_factory=lambda: int(_env("OPENJEV_GEN_MAX_TOKENS", "8192")))
-    # The encoder backends (OPENJEV_BACKEND=laya, verdict, clm, jevk5, clef or clef-flash). OPENJEV_DEVICE empty picks CUDA when present.
+    # The encoder backends (OPENJEV_BACKEND=laya, verdict, clm, jevk5, clef, clef-flash, decider or d1). OPENJEV_DEVICE empty picks CUDA when present.
     laya_model: str = field(default_factory=lambda: _env("OPENJEV_LAYA_MODEL", "convaiinnovations/laya-typed-decisions"))
     verdict_model: str = field(default_factory=lambda: _env("OPENJEV_VERDICT_MODEL", "heman10x/rlcd-modernbert-151m"))
     device: str = field(default_factory=lambda: _env("OPENJEV_DEVICE", ""))
@@ -97,6 +97,25 @@ class Settings:
     clef_max_tokens: int = field(default_factory=lambda: int(_env("OPENJEV_CLEF_MAX_TOKENS", "16384")))
     clef_gpu_util: float = field(default_factory=lambda: float(_env("OPENJEV_GPU_UTIL", "0.85")))
     clef_max_num_seqs: int = field(default_factory=lambda: int(_env("OPENJEV_MAX_NUM_SEQS", "64")))
+    # OpenJev 1.0 (OPENJEV_BACKEND=decider) runs vLLM in this process too, with the same GPU_UTIL
+    # and MAX_NUM_SEQS. OPENJEV_DECIDER_MODEL is a Hugging Face repo or a local directory (a
+    # quantization keeps the release's decision_config.json, joint_config.json and source/);
+    # empty is pplx-decider-v1.3 at the revision in encoders.DECIDER_CHECKPOINTS. Perplexity
+    # trained on sequences of up to 30,720 tokens. TENSOR_PARALLEL splits it over that many GPUs.
+    decider_model: str = field(default_factory=lambda: _env("OPENJEV_DECIDER_MODEL", ""))
+    decider_max_tokens: int = field(default_factory=lambda: int(_env("OPENJEV_DECIDER_MAX_TOKENS", "32768")))
+    tensor_parallel: int = field(default_factory=lambda: int(_env("OPENJEV_TENSOR_PARALLEL", "1")))
+    # isolated (default): the state read once for all of a request's questions (Perplexity's
+    # training layout, decider_isolated), 2-8x faster for several questions; separate: each
+    # question its own sequence (Perplexity's evaluated mode). See encoders.DeciderEngine.
+    decider_mode: str = field(default_factory=lambda: _env("OPENJEV_DECIDER_MODE", "isolated"))
+    # A fixed KV cache per GPU, in bytes, instead of vLLM sizing it from GPU_UTIL: for a GPU shared
+    # with another server (d1 beside OpenJev 1.0 on the desktop's 3090s). Empty: vLLM sizes it.
+    kv_cache_bytes: int | None = field(default_factory=lambda: int(_env("OPENJEV_KV_CACHE_BYTES", "0")) or None)
+    # NCCL for all of tensor parallelism's all-reduces. vLLM's custom all-reduce only takes small
+    # messages (a long prefill's go to NCCL anyway) and can't run with expandable_segments:True,
+    # which a 32k-token prefill beside another server needs against fragmentation.
+    custom_all_reduce: bool = field(default_factory=lambda: _env("OPENJEV_CUSTOM_ALL_REDUCE", "1") == "1")
     warmup: bool = field(default_factory=lambda: _env("OPENJEV_WARMUP", "1") != "0")
     # Other System One models served by other OpenJev containers: "name=url,name=url".
     # A request for one of them is passed through unchanged, so one origin serves all.
@@ -108,7 +127,8 @@ class Settings:
         0 never opens, so every request would wait out its timeout instead of a 529."""
         positive = ("canvas", "canvas_step", "max_inflight", "max_questions", "max_body_bytes",
                     "max_image_bytes", "gen_max_inflight", "gen_max_tokens", "mlx_max_prompt",
-                    "encoder_batch", "clm_workers", "jevk5_workers", "clef_max_tokens", "clef_max_num_seqs", "forward_timeout")
+                    "encoder_batch", "clm_workers", "jevk5_workers", "clef_max_tokens", "clef_max_num_seqs", "decider_max_tokens",
+                    "tensor_parallel", "forward_timeout")
         for name in positive:
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1, got {getattr(self, name)!r} "
@@ -178,11 +198,29 @@ ENCODER_MODELS = {
                                   "on Qwen3.5-9B. Here alpha-x-ai's NVFP4/FP8 quantization "
                                   "(alpha-x-ai/clef-flash-NVFP4) on vLLM. Text and images, 16,384 tokens.",
                    "release_date": "2026-10-06"},
+    "decider": {"name": "openjev-1.0",
+                "description": "OpenJev 1.0: Perplexity's pplx-decider-v1.3 (huggingface.co/perplexity-ai/"
+                               "pplx-decider-v1.3, Apache-2.0), Qwen3.8-27B with noncausal full attention and an "
+                               "answer-code readout, one sequence per question, on vLLM. Text and images, "
+                               "32,768 tokens.",
+                "release_date": "2026-12-01"},
+    "d1": {"name": "d1-2b",
+           "description": "d1-2B by Liquid AI (huggingface.co/LiquidAI/d1-2B, LFM Open License v1.0): a 1.9B decision "
+                          "model on LFM3-VL-2B that reads every question in one forward pass, here its Q8_0 GGUF "
+                          "(LiquidAI/d1-2B-GGUF) on llama.cpp. Text and images.",
+           "release_date": "2026-12-01"},
 }
+# The backend that answers to openjev-latest besides its own name
+LATEST_BACKEND = "decider"
 
 
 def served_models(backend):
     """(the model version a response names, the names a request may use, the /v1/models list)."""
+    if backend == LATEST_BACKEND:
+        m = ENCODER_MODELS[backend]
+        latest = {"name": "openjev-latest", "description": f"Alias for the newest OpenJev release. Currently {m['name']}.",
+                  "release_date": m["release_date"]}
+        return m["name"], {m["name"], "openjev-latest"} | SDK_ALIASES, [latest, m]
     if backend in ENCODER_MODELS:
         m = ENCODER_MODELS[backend]
         return m["name"], {m["name"]} | SDK_ALIASES, [m]

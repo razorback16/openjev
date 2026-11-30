@@ -15,6 +15,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         git curl ca-certificates gcc libc6-dev \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=ghcr.io/astral-sh/uv:0.8 /uv /usr/local/bin/uv
-# The version vLLM pins. The encoder models accept it too.
+# The version vLLM pins. The encoder models accept it too. OpenJev 1.0 (docker/Dockerfile.decider)
+# runs vLLM 0.34 on torch 2.14:
+#   docker build -f docker/Dockerfile.base --build-arg TORCH_VERSION=2.14.0 \
+#       -t razorback16/openjev-base:cu130-torch2.14 .
+ARG TORCH_VERSION=2.13.0
 RUN uv venv --python 3.12 /opt/venv \
-    && uv pip install --python /opt/venv/bin/python --no-cache torch==2.13.0
+    && uv pip install --python /opt/venv/bin/python --no-cache torch==${TORCH_VERSION}

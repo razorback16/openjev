@@ -1,0 +1,26 @@
+# d1-2B (d1-2b): Liquid AI's decision model on llama.cpp's llama-server, which reads d1's questions
+# itself (POST /v1/systemone, all of a request's questions in one pass), behind the OpenJev API
+# (openjev.encoders.D1Engine), as one container.
+#   docker build -f docker/Dockerfile.d1 -t razorback16/openjev-d1 .
+# The weights are LiquidAI/d1-2B-GGUF's Q8_0 and its Q8_0 vision projector, downloaded on first
+# start into the Hugging Face cache (mount it); OPENJEV_D1_QUANT picks another quantization.
+# The CUDA 12.8 build: the cuda13 images need a CUDA 13.5 driver (595 drivers are 13.2).
+ARG LLAMA_IMAGE=ghcr.io/ggml-org/llama.cpp:server-cuda-b12843
+FROM ${LLAMA_IMAGE}
+
+ENV DEBIAN_FRONTEND=noninteractive UV_LINK_MODE=copy PATH=/opt/venv/bin:$PATH \
+    UV_PYTHON_INSTALL_DIR=/opt/python PYTHONUNBUFFERED=1 LD_LIBRARY_PATH=/app
+COPY --from=ghcr.io/astral-sh/uv:0.8 /uv /usr/local/bin/uv
+RUN uv venv --python 3.12 /opt/venv && uv pip install --python /opt/venv/bin/python --no-cache huggingface_hub
+
+WORKDIR /srv
+COPY pyproject.toml README.md ./
+COPY openjev ./openjev
+RUN uv pip install --python /opt/venv/bin/python --no-cache .
+COPY docker/entrypoint.sh /usr/local/bin/openjev-entrypoint
+
+ENV OPENJEV_BACKEND=d1 OPENJEV_HOST=0.0.0.0 OPENJEV_PORT=8080
+EXPOSE 8080
+HEALTHCHECK --interval=15s --timeout=3s --start-period=600s \
+    CMD curl -sf http://127.0.0.1:8080/health || exit 1
+ENTRYPOINT ["openjev-entrypoint"]

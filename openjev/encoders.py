@@ -47,6 +47,7 @@ import logging
 import math
 import os
 import pathlib
+import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -557,6 +558,179 @@ class ClefFlashEngine(ClefEngine):
     checkpoint = "alpha-x-ai/clef-flash-NVFP4"
 
 
+# The revision this code was checked against Perplexity's own runtime (pplx_decider).
+DECIDER_CHECKPOINTS = {"perplexity-ai/pplx-decider-v1.3": "1e8da83870a39a7213293b152d895c69ca8182e1"}
+
+
+def decider_protocol(model_dir):
+    """The checkpoint's own pplx_decider.protocol: the prompt layout and the answer codes. It is
+    imported without the package's __init__, which loads the reference model and its pins."""
+    import importlib
+    import sys
+    import types
+
+    name = "openjev_pplx_decider"
+    if name not in sys.modules:
+        package = types.ModuleType(name)
+        package.__path__ = [str(pathlib.Path(model_dir) / "source" / "src" / "pplx_decider")]
+        sys.modules[name] = package
+    return importlib.import_module(f"{name}.protocol")
+
+
+class DeciderEngine(ClefEngine):
+    """OpenJev 1.0: Perplexity's pplx-decider-v1.3 on vLLM in this process, as vLLM's
+    D3ForSequenceClassification (openjev.decider_plugin). OPENJEV_DECIDER_MODE picks Perplexity's
+    question layout:
+
+    - isolated (default), their training layout: one sequence, the state read once for all the
+      questions (openjev.decider_isolated). N questions cost about one read instead of N (2-8x
+      faster on the desktop's 3090s); the state attends to every question, so about 2-4% of
+      multi-question top answers differ from separate mode. One question is the same in both.
+    - separate, the one their scores were measured in: every question is its own sequence (the
+      images, the state, then that question), so an answer never depends on the other
+      questions. vLLM runs a request's sequences side by side.
+
+    The prompts are the checkpoint's own protocol.py; the readout's logits, over the question's
+    options only, go through the checkpoint's calibrated temperature."""
+
+    model_name = "openjev-1.0"
+    checkpoint = "perplexity-ai/pplx-decider-v1.3"
+
+    async def start(self):
+        from transformers import AutoProcessor
+        from vllm.engine.arg_utils import AsyncEngineArgs
+        from vllm.v1.engine.async_llm import AsyncLLM
+
+        from .decider_plugin import accept_format_2
+
+        accept_format_2()
+        if self.s.decider_mode not in ("separate", "isolated"):
+            raise ValueError(f"OPENJEV_DECIDER_MODE must be separate or isolated, not {self.s.decider_mode!r}")
+        model = self.s.decider_model or self.checkpoint
+        path = model
+        if not os.path.isdir(path):
+            from huggingface_hub import snapshot_download
+
+            path = await asyncio.to_thread(snapshot_download, model, revision=DECIDER_CHECKPOINTS.get(model))
+        config = json.loads((pathlib.Path(path) / "decision_config.json").read_text())
+        self.temperature = float(config["temperature"])
+        self.proto = decider_protocol(path)
+        processor = AutoProcessor.from_pretrained(path)
+        # as pplx_decider sizes images: 65,536 pixels up to the checkpoint's max_pixels (1.6 MP)
+        processor.image_processor.size = {"shortest_edge": self.proto.MIN_PIXELS,
+                                          "longest_edge": int(config.get("max_pixels") or self.proto.LEGACY_MAX_PIXELS)}
+        self.encoder = self.proto.Encoder(processor, config["codes"])
+        self.pad_ids = frozenset(processor.tokenizer.convert_tokens_to_ids(t) for t in ("<|image_pad|>", "<|video_pad|>"))
+        if self.s.decider_mode == "isolated":
+            # read by the plugin in vLLM's engine and worker processes, started below
+            os.environ["OPENJEV_DECIDER_ISOLATED"] = "1"
+            os.environ["OPENJEV_DECIDER_SEGMENT_IDS"] = f"{self.encoder.separator_id},{self.encoder.marker_id}"
+        # decider_isolated patches FlashAttention's encoder path, so it must be the backend
+        # (vLLM's default on Ampere, Ada and Blackwell workstation cards alike)
+        backend = "FLASH_ATTN" if self.s.decider_mode == "isolated" else None
+        # The full-attention layers read the whole sequence, so vLLM turns off chunked prefill and
+        # prefix caching itself; a sequence is one prefill of at most max_model_len tokens.
+        self.engine = AsyncLLM.from_engine_args(AsyncEngineArgs(
+            model=path, runner="pooling", limit_mm_per_prompt={"image": self.s.max_images, "video": 0},
+            max_model_len=self.s.decider_max_tokens, max_num_seqs=self.s.clef_max_num_seqs,
+            tensor_parallel_size=self.s.tensor_parallel, gpu_memory_utilization=self.s.clef_gpu_util,
+            kv_cache_memory_bytes=self.s.kv_cache_bytes, attention_backend=backend,
+            disable_custom_all_reduce=not self.s.custom_all_reduce, disable_log_stats=True))
+        if self.s.warmup:
+            qs, _ = self.build_schema(WARMUP_QUESTIONS)
+            await self.read_async("warmup", qs)
+
+    async def read_async(self, state, qs, images=None):
+        from vllm import PoolingParams
+
+        from .clef_plugin import vllm_prompt
+
+        request = {"state": state,
+                   "questions": {q["key"]: {"type": q["type"], "instructions": q["raw_instructions"],
+                                            "criteria": q["criteria"]} for q in qs}}
+        if images:
+            request["images"] = [decode_image(part) for part in images]
+        try:
+            plan = await asyncio.to_thread(self.encoder.plan, request, self.s.decider_max_tokens, self.s.decider_mode)
+        except (self.proto.RequestError, self.proto.LengthError) as e:
+            raise SchemaError(f"{self.model_name}: {e}") from None
+
+        async def logits(enc):
+            """The raw readout logits at each of the sequence's markers (the softmax is over a
+            question's options only): one marker, the last token, in separate mode."""
+            final = None
+            prompt = vllm_prompt(enc.input_ids.tolist(), self.pad_ids, request.get("images"))
+            task = "classify" if len(enc.keys) == 1 else "token_classify"
+            async for out in self.engine.encode(prompt, PoolingParams(task=task, use_activation=False),
+                                                f"decider-{os.urandom(8).hex()}"):
+                final = out
+            data = final.outputs.data.float().cpu()
+            return [data] if task == "classify" else list(data[enc.markers])
+
+        rows = {}
+        for enc, found in zip(plan, await asyncio.gather(*(logits(enc) for enc in plan))):
+            for key, count, row in zip(enc.keys, enc.counts, found):
+                rows[key] = (count, row)
+        probs = []
+        for q in qs:
+            count, row = rows[q["key"]]
+            p = (row[:count] / self.temperature).softmax(-1).tolist()
+            # Decider lists a noul's options false, true; ours put P(true) first
+            probs.append(p[::-1] if q["type"] == "noul" else p)
+        return probs, sum(enc.length for enc in plan)
+
+
+# llama-server's 500 for a request longer than its micro-batch
+TOO_LONG = re.compile(r"input \((\d+) tokens\) is too large.*?batch size: (\d+)")
+
+
+class D1Engine(ClefEngine):
+    """d1-2B by Liquid AI on llama.cpp's llama-server at OPENJEV_UPSTREAM, which reads d1's
+    decisions itself (POST /v1/systemone, llama.cpp b11960 and newer): all of a request's
+    questions in one pass over the state and the images. OpenJev checks the request with its own
+    schema and errors, and passes the questions on as the caller wrote them."""
+
+    model_name = "d1-2b"
+
+    async def start(self):
+        self.http = httpx.AsyncClient(base_url=self.s.upstream, timeout=httpx.Timeout(self.s.forward_timeout, connect=5.0))
+        if self.s.warmup:
+            qs, _ = self.build_schema(WARMUP_QUESTIONS)
+            await self.read_async("warmup", qs)
+
+    async def close(self):
+        await self.http.aclose()
+
+    async def read_async(self, state, qs, images=None):
+        body = {"state": state,
+                "questions": {q["key"]: {"type": q["type"], "instructions": q["raw_instructions"] or "",
+                                         "criteria": q["criteria"]} for q in qs}}
+        if images:
+            body["images"] = [part["image_url"]["url"] for part in images]
+        r = await self.http.post("/v1/systemone", json=body)
+        too_long = r.status_code == 500 and TOO_LONG.search(r.text)
+        if too_long:
+            # llama.cpp reads a request in one micro-batch: over it is the request's fault, a 400
+            raise SchemaError(f"The request is {too_long[1]} tokens, more than the {too_long[2]} "
+                              f"{self.model_name} reads at once. Shorten the state or send fewer images.")
+        if 400 <= r.status_code < 500:
+            try:
+                msg = r.json().get("error", {}).get("message") or r.text
+            except ValueError:
+                msg = r.text
+            raise Upstream(str(msg)[:500])  # a state over the context, say
+        r.raise_for_status()
+        out = r.json()
+        probs = []
+        for q in qs:
+            a = out["answers"][q["key"]]
+            if q["type"] == "noul":
+                probs.append([a["noul"], 1 - a["noul"]])
+            else:  # a choice by option name, a score by level index, as Jev's answers are keyed
+                probs.append([a["probabilities"][name] for name, _ in q["choices"]])
+        return probs, out["usage"]["input_tokens"]
+
+
 def decode_image(part):
     """A PIL image from an OpenAI-style image part (api.image_parts has checked its type and size)."""
     from PIL import Image
@@ -566,4 +740,5 @@ def decode_image(part):
 
 
 ENGINES = {"laya": LayaEngine, "verdict": VerdictEngine, "clm": ClmEngine, "jevk5": JevK5Engine,
-           "clef": ClefEngine, "clef-flash": ClefFlashEngine}
+           "clef": ClefEngine, "clef-flash": ClefFlashEngine, "decider": DeciderEngine,
+           "d1": D1Engine}
