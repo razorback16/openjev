@@ -2,7 +2,7 @@
 # API server reads each question's answer letters from it. Build docker/Dockerfile.base first.
 #   docker build -f docker/Dockerfile.jevk5 -t razorback16/openjev-jevk5 .
 #
-# vLLM is the same commit as docker/Dockerfile's, without its DiffusionGemma patches: a read asks
+# vLLM is the same commit as docker/Dockerfile.diffusiongemma's, without its DiffusionGemma patches: a read asks
 # for at most 16 letter ids, under upstream's cap of 128.
 ARG BASE_IMAGE=razorback16/openjev-base:cu130-torch2.13
 FROM ${BASE_IMAGE}

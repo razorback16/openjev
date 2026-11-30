@@ -1,0 +1,5 @@
+FROM razorback16/openjev-base:cu130-torch2.14
+COPY requirements.txt /tmp/requirements.txt
+RUN uv pip install --python /opt/venv/bin/python --no-cache -r /tmp/requirements.txt \
+      flash-linear-attention==0.5.2 llmcompressor==0.15.0 datasets \
+    && python -c "import torch, transformers, llmcompressor; print(torch.__version__, transformers.__version__, llmcompressor.__version__)"

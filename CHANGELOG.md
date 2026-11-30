@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.0.0 (2026-11-30)
+
+OpenJev 1.0 serves two new models, each in its own image: `openjev` 1.0.0 and `openjev-d1` 1.0.0.
+OpenJev 0.7's models keep their 0.7 images, unchanged (`docker-compose.0.7.yml`).
+
+- `openjev-1.0` (`openjev-latest`): Perplexity's
+  [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) (27B) on vLLM 0.34,
+  as vLLM's own `D3ForSequenceClassification`. Prompts come from the checkpoint's own protocol
+  code, and the readout goes through its calibrated temperature. Up to 32,768 tokens per
+  request, text and images.
+- Isolated question layout, the default (`OPENJEV_DECIDER_MODE=isolated`): the state is read
+  once for all of a request's questions, as Perplexity trained the model, 2x to 8x faster than
+  reading each question on its own (`separate`, still available).
+- `d1-2b`: Liquid AI's [d1-2B](https://huggingface.co/LiquidAI/d1-2B) on llama.cpp's
+  `llama-server`, which reads all of a request's questions in one pass.
+- Settings for 2x RTX 3090, 2x RTX 4090 and 1x RTX PRO 6000 (`docker/hardware`), with W8A8 and
+  FP8 quantizations made by `scripts/decider`. Measured agreement with Perplexity's runtime:
+  98.2% to 98.6% of top answers in isolated mode, 99.3% in separate mode.
+- The main image (`docker/Dockerfile`) and `docker-compose.yml` are OpenJev 1.0's.
+  DiffusionGemma's image is built from `docker/Dockerfile.diffusiongemma`.
+
 ## 0.7.2 (2026-10-12)
 
 Only the new `openjev-clef` image is released at 0.7.2.

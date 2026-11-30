@@ -4,7 +4,7 @@
 #   docker build -f docker/Dockerfile.clef -t razorback16/openjev-clef .
 # OPENJEV_BACKEND picks the model: clef-flash (the default here) or clef.
 #
-# vLLM is the same commit as docker/Dockerfile's, without its DiffusionGemma patches. The
+# vLLM is the same commit as docker/Dockerfile.diffusiongemma's, without its DiffusionGemma patches. The
 # checkpoints are NVFP4, so this image needs a Blackwell GPU.
 ARG BASE_IMAGE=razorback16/openjev-base:cu130-torch2.13
 FROM ${BASE_IMAGE}
@@ -13,7 +13,7 @@ ARG VLLM_REPO=https://github.com/vllm-project/vllm
 ARG VLLM_COMMIT=a3e0243b1c3ea313b902a43b0f6559fb4148ff81
 
 # FlashInfer compiles its NVFP4 GEMM (fp4_gemm_cutlass_sm120) with nvcc on first start, as
-# docker/Dockerfile does for DiffusionGemma's.
+# docker/Dockerfile.diffusiongemma does for DiffusionGemma's.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         cuda-nvcc-13-0 cuda-cudart-dev-13-0 cuda-cccl-13-0 cuda-nvrtc-dev-13-0 \
         cuda-cuobjdump-13-0 libcurand-dev-13-0 libcublas-dev-13-0 libnuma-dev \

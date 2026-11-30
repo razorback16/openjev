@@ -2,16 +2,20 @@
 
 **Fast, calibrated, typed decisions from an open model.** OpenJev is an open-source
 "System One" decision server. Send it a state and typed questions (yes/no, choice, score). It
-returns a probability and a confidence for each answer in tens of milliseconds. It reads the
+returns a probability and a confidence for each answer, in a fraction of a second. It reads the
 answers directly from the model's probabilities and parses no text, so an answer cannot go
 off-schema. Questions can also ask about images.
 
 OpenJev uses the same wire API as TypeSafe's
 [Jev](https://typesafe.ai/blog/introducing-system-one-models-and-jev), so their SDKs work with it
 unchanged. It also answers OpenAI's [Decisions API](#openai-decisions-api), so the OpenAI SDKs'
-`client.decisions.create` works too. It runs
-[DiffusionGemma 26B-A4B](https://huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4)
-(Apache-2.0) through vLLM on an NVIDIA GPU, or through MLX on Apple silicon.
+`client.decisions.create` works too.
+
+OpenJev 1.0 serves Perplexity's [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3)
+(27B, Apache-2.0) as `openjev-1.0`, and Liquid AI's [d1-2B](https://huggingface.co/LiquidAI/d1-2B)
+as `d1-2b`, on two 24 GB GPUs (RTX 3090 or 4090) or one RTX PRO 6000. See [OpenJev 1.0](#openjev-10).
+OpenJev 0.7's models (DiffusionGemma, Laya, Verdict, CLM, JevK5, Clef) still run from their
+0.7 images: see [OpenJev 0.7's models](#run-openjev-07s-models).
 
 > **Hosted for free on [Codiv](https://codiv.ai)**, an inference platform for open System One
 > models. Sign up and get 100M input tokens, no card required. `https://api.codiv.ai/v1/systemone`
@@ -20,9 +24,17 @@ OpenJev is an independent project. It is not affiliated with or endorsed by Type
 
 ## Models
 
+| Model id | Model | Size | Input | Choices | Image |
+|---|---|---|---|---|---|
+| `openjev-latest` (`openjev-1.0`) | [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) by Perplexity: Qwen3.8-27B with a readout head | 27B | text and images, 32,768 tokens | up to 255 | `razorback16/openjev:1.0.0` |
+| `d1-2b` | [d1-2B](https://huggingface.co/LiquidAI/d1-2B) by Liquid AI: LFM3-VL-2B, its questions read as a set | 1.9B | text and images, 8,192 tokens | up to 255 | `razorback16/openjev-d1:1.0.0` |
+
+OpenJev 0.7's models are no longer the default, and [codiv.ai](https://codiv.ai) no longer
+serves them. Their images still run them (`docker-compose.0.7.yml`):
+
 | Model id | Model | Size | Input | Choices | Runs on |
 |---|---|---|---|---|---|
-| `openjev-latest` (`openjev-0.1`) | [DiffusionGemma 26B-A4B](https://huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4) (NVIDIA / Google), read as a diffusion canvas | 26B total, 4B active | text and images | up to 255 | vLLM (NVIDIA GPU) or MLX (Apple silicon) |
+| `openjev-0.1` | [DiffusionGemma 26B-A4B](https://huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4) (NVIDIA / Google), read as a diffusion canvas | 26B total, 4B active | text and images | up to 255 | vLLM (NVIDIA GPU) or MLX (Apple silicon) |
 | `laya-1.0` | [Laya](https://github.com/NandhaKishorM/laya) by Nandakishor M / Convai Innovations | 421M | text, 1,024 tokens | up to 255 | PyTorch, GPU or CPU |
 | `verdict-1.4` | [Verdict](https://github.com/Heman10x-NGU/Verdict-open-jev) by Heman10x | 151M | text, 512 tokens | up to 24 | PyTorch, GPU or CPU |
 | `clm-v0.1` | [CLM](https://github.com/Contrastive-LM/CLM) by Contrastive-LM: contrastive heads over Qwen3-8B | 8B + 2 × 9.4M | text, 2,048 tokens | up to 255 | vLLM (NVIDIA GPU) |
@@ -30,8 +42,10 @@ OpenJev is an independent project. It is not affiliated with or endorsed by Type
 | `clef-1.0` | [Clef](https://huggingface.co/Cloudflare/clef) by Cloudflare: Qwen3.8-27B with a joint schema head, NVFP4 | 27B | text and images, 16,384 tokens | up to 255 | vLLM (NVIDIA Blackwell) |
 | `clef-flash-1.0` | [Clef-flash](https://huggingface.co/Cloudflare/clef-flash) by Cloudflare: Clef on Qwen3.5-9B, NVFP4 | 9B | text and images, 16,384 tokens | up to 255 | vLLM (NVIDIA Blackwell) |
 
+Their images: `razorback16/openjev:0.7.0` (DiffusionGemma), `openjev-laya:0.7.0`,
+`openjev-verdict:0.7.0`, `openjev-clm:0.7.0`, `openjev-jevk5:0.7.1` and `openjev-clef:0.7.2`.
 `diffusiongemma-26b` is the same DiffusionGemma for [text generation](#text-generation). All
-weights are Apache-2.0. Laya, Verdict, CLM, JevK5 and Clef are other people's models: see
+0.7 weights are Apache-2.0. Laya, Verdict, CLM, JevK5 and Clef are other people's models: see
 [Small encoder models](#small-encoder-models), [CLM](#clm), [JevK5](#jevk5) and [Clef](#clef) for
 details and credit.
 
@@ -77,8 +91,8 @@ curl https://api.codiv.ai/v1/systemone \
 |---|---|
 | `POST /v1/systemone` | `{state, model, questions}` → `{model, answers, usage}` |
 | `POST /v1/decisions` | OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions): `{model, input, questions: [...]}` → `{model, answers: [...], usage}` ([below](#openai-decisions-api)) |
-| `POST /v1/chat/completions` | OpenAI-style text generation with model `diffusiongemma-26b` ([below](#text-generation)) |
-| `GET /v1/models` | `openjev-0.1`, its alias `openjev-latest`, `diffusiongemma-26b`, and the [small encoder models](#small-encoder-models) when they run. The server also accepts `jev-latest` and `jev-preview`, so TypeSafe SDK defaults work; a server that runs one of the other models alone maps them to that model. |
+| `POST /v1/chat/completions` | OpenAI-style text generation with model `diffusiongemma-26b`, in the 0.7 DiffusionGemma image only ([below](#text-generation)) |
+| `GET /v1/models` | the models the server runs: `openjev-1.0` and its alias `openjev-latest`, and `d1-2b` through `OPENJEV_MODEL_ROUTES`. The server also accepts `jev-latest` and `jev-preview`, so TypeSafe SDK defaults work; a server that runs another model alone maps them to that model. |
 
 Question types:
 
@@ -114,7 +128,8 @@ Differences from Jev:
 
 - Model names are OpenJev's own. `jev-latest` and `jev-preview` are aliases. A pinned Jev
   version such as `jev-1.13.0` gets `400` `Unknown model`.
-- The server reads many questions in chunks of about 12 per read. The chunks run in parallel.
+- OpenJev 1.0 reads all of a request's questions at once. DiffusionGemma (0.7) reads them in
+  chunks of about 12 per read, which run in parallel.
 
 ### Extensions
 
@@ -190,7 +205,105 @@ answer. Auth errors keep Jev's shape. OpenJev serves no `gpt-6-luna`: name an Op
 `max_tokens` defaults to 1024, with a cap of 8192. At most 8 generations run at once, so reads
 always have room. The MLX backend ignores `tools` and `logprobs` and does not return the thought.
 
-## How it works
+## OpenJev 1.0
+
+OpenJev 1.0 runs two models in two containers. The `openjev` container serves
+[pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) on vLLM 0.34, as
+`openjev-1.0`, and passes `d1-2b` requests to the `d1` container, which runs
+[d1-2B](https://huggingface.co/LiquidAI/d1-2B) on llama.cpp's `llama-server`. So `:8080` serves
+both. Pick your GPUs' settings with `OPENJEV_HARDWARE`, one of the files in `docker/hardware`:
+
+```bash
+git clone https://github.com/razorback16/openjev && cd openjev
+OPENJEV_HARDWARE=rtx3090x2 docker compose up -d     # or rtx4090x2, rtxpro6000
+curl localhost:8080/v1/models
+```
+
+| `OPENJEV_HARDWARE` | GPUs | OpenJev 1.0 | d1 |
+|---|---|---|---|
+| `rtx3090x2` | 2x RTX 3090 (24 GB, NVLink) | W8A8 checkpoint, split over both GPUs | split over both |
+| `rtx4090x2` | 2x RTX 4090 (24 GB) | the same as the 3090s (not measured) | split by layers |
+| `rtxpro6000` | 1x RTX PRO 6000 Blackwell (96 GB) | FP8 checkpoint | beside it |
+
+pplx-decider-v1.3's bf16 weights (49 GiB) do not fit two 24 GB GPUs, and vLLM has no int8 kernels
+on Blackwell workstation GPUs (sm_120). So OpenJev 1.0 serves a quantization made for each: int8
+(W8A8) for Ampere and Ada, FP8 for Blackwell. Each is a local directory, mounted from
+`OPENJEV_MODELS_DIR` (default `./models`) at `/models`. Make them with
+[`scripts/decider`](scripts/decider/README.md). With `OPENJEV_DECIDER_MODEL` empty, a GPU with
+60 GB or more serves the release's bf16 weights, downloaded on first start.
+
+### Question layout
+
+`OPENJEV_DECIDER_MODE` picks how a request with several questions is read:
+
+- **`isolated`** (the default) reads the state once for all of the questions, in one sequence:
+  the state attends to everything, and each question attends to the state and to itself. This is
+  how Perplexity trained the model ([`openjev/decider_isolated.py`](openjev/decider_isolated.py)
+  runs it on vLLM). Eight questions cost about as much as one.
+- **`separate`** reads each question on its own, with its own copy of the state, as Perplexity
+  measured the model. N questions cost N reads of the state.
+
+A request with one question is read the same way in both modes.
+
+### Accuracy
+
+Agreement with Perplexity's own runtime (`pplx_decider`, bf16, separate mode) on 632 requests
+(730 answers): JevBench public, public datasets' validation splits, requests of 2 to 8
+questions, states of 8k to 24k tokens, and images. Agreement is the share of top answers that
+match; Δp is the mean absolute difference of the probabilities.
+
+| GPUs | Checkpoint | Layout | Agreement | Mean \|Δp\| |
+|---|---|---|---|---|
+| RTX PRO 6000 | bf16 | separate | 99.5% | 0.002 |
+| 2x RTX 3090 | W8A8 | separate | 99.3% | 0.006 |
+| RTX PRO 6000 | bf16 | isolated | 98.4% | 0.006 |
+| 2x RTX 3090 | W8A8 | isolated | 98.6% | 0.009 |
+| RTX PRO 6000 | FP8 | isolated | 98.2% | 0.008 |
+
+Isolated mode itself changes about 1.5% of top answers (Perplexity reports 1.5% to 2.2%): the
+state also attends to the other questions. Most of the changed answers were close calls. The
+quantizations add little to that.
+
+### Speed
+
+Median latency at one request at a time, and requests per second at 16 at a time, in isolated
+mode. States are JevBench text; the image is 1,600 × 1,000 pixels.
+
+| State | Questions | 2x RTX 3090 (W8A8) | RTX PRO 6000 (FP8) |
+|---|---|---|---|
+| 1k tokens | 3 | 0.36 s, 3.3 req/s | 0.18 s, 5.3 req/s |
+| 1k tokens | 8 | 0.43 s, 2.3 req/s | 0.24 s, 3.5 req/s |
+| 4k tokens | 3 | 1.20 s, 0.92 req/s | 0.66 s, 1.3 req/s |
+| 8k tokens | 3 | 2.25 s, 0.46 req/s | 1.33 s, 0.72 req/s |
+| 8k tokens | 8 | 2.51 s, 0.44 req/s | 1.48 s, 0.67 req/s |
+| 16k tokens | 3 | 5.4 s, 0.21 req/s | 3.1 s, 0.34 req/s |
+| 1k tokens and an image | 3 | 0.80 s, 1.4 req/s | 0.44 s, 2.1 req/s |
+
+In separate mode on the 3090s, an 8k-token state with 3 questions takes 6.7 s, and with 8
+questions 20 s. d1-2B, measured on two RTX 3090s, reads a 1k-token state with 3 questions in
+0.10 s, and about 17 such requests per second.
+
+### OpenJev 1.0 settings
+
+The settings files in `docker/hardware` set these; the [general settings](#settings) apply too.
+
+| Variable | Meaning |
+|---|---|
+| `OPENJEV_DECIDER_MODEL` | a Hugging Face repo or a local directory. Empty: pplx-decider-v1.3 in bf16, at the revision OpenJev was checked against |
+| `OPENJEV_DECIDER_MODE` | `isolated` (default) or `separate` |
+| `OPENJEV_DECIDER_MAX_TOKENS` | the longest sequence: state, images and questions (default 32768; Perplexity trained on up to 30,720) |
+| `OPENJEV_TENSOR_PARALLEL` | GPUs to split OpenJev 1.0 over (default 1) |
+| `OPENJEV_KV_CACHE_BYTES` | a fixed KV cache per GPU, for GPUs shared with d1. Empty: vLLM sizes it from `OPENJEV_GPU_UTIL` |
+| `OPENJEV_CUSTOM_ALL_REDUCE` | `0` for NCCL in all of tensor parallelism's all-reduces, needed with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` |
+| `OPENJEV_D1_SPLIT` | d1 over several GPUs: `tensor`, `layer` or `none` (llama.cpp's `--split-mode`) |
+| `OPENJEV_D1_TENSOR_SPLIT` | how much of d1 each GPU holds, e.g. `1.3,0.7` |
+| `OPENJEV_D1_SLOTS` | d1 requests read side by side (default 8) |
+| `OPENJEV_D1_BATCH` | d1's longest request in tokens (default 8192) |
+
+Both models take text and up to 8 images. `steps` above 1, `samples` above 1, `think` and
+`sequential` get a 400. pplx-decider-v1.3's span extraction (locate) is not served.
+
+## How DiffusionGemma reads (0.7)
 
 DiffusionGemma is a discrete diffusion model. It denoises a full canvas of tokens in each
 forward pass, instead of writing left to right. OpenJev uses this to read answers, not write them.
@@ -229,9 +342,11 @@ example, with async I/O, bounded concurrency and backpressure. The image pins up
 at `a3e0243b`, which has every DiffusionGemma fix merged since; [CHANGELOG.md](CHANGELOG.md)
 lists them.
 
-## Run your own
+## Run OpenJev 0.7's models
 
-Two backends serve the same `/v1/systemone`. Select one by hardware:
+OpenJev 0.7's models run from their 0.7 images, with `docker-compose.0.7.yml` in place of
+`docker-compose.yml` in the commands below. DiffusionGemma has two backends that serve the
+same `/v1/systemone`. Select one by hardware:
 
 | | vLLM (default) | MLX |
 |---|---|---|
@@ -252,7 +367,7 @@ with the two changes in [Caveats](#caveats).
 
 ```bash
 git clone https://github.com/razorback16/openjev && cd openjev
-docker compose up -d          # OpenJev on 127.0.0.1:8080 when the model is loaded
+docker compose -f docker-compose.0.7.yml up -d   # OpenJev 0.7 on 127.0.0.1:8080 when the model is loaded
 curl localhost:8080/v1/models
 ```
 
@@ -264,11 +379,11 @@ docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 \
 ```
 
 The first start downloads the weights (about 18 GB) into `~/.cache/huggingface`. To build the
-images yourself, build the shared base first, then run `docker compose build`:
+images yourself, build the shared base first, then build them with compose:
 
 ```bash
 docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.13 .
-docker compose build
+docker compose -f docker-compose.0.7.yml build
 ```
 
 Each image has its own Dockerfile in `docker/`, and all of them start from
@@ -383,7 +498,7 @@ so an answer is still a distribution over your options.
   count.
 
 Each model runs in its own container (`OPENJEV_BACKEND=laya` or `verdict`).
-`docker compose up -d` starts both next to the vLLM container on the same GPU. The `openjev`
+`docker compose -f docker-compose.0.7.yml up -d` starts both next to the vLLM container on the same GPU. The `openjev`
 container sends their requests to them (`OPENJEV_MODEL_ROUTES`), so `:8080` serves all three
 models. `/v1/models` lists a routed model even when its container is stopped. A request for it
 then gets a 503. On a GPU both models use bf16 weights and need about 3.7 GB together. Set
@@ -455,7 +570,7 @@ docker run -d --gpus all --ipc host -p 127.0.0.1:8083:8080 \
   -v ~/.cache/huggingface:/root/.cache/huggingface openjev-clm
 ```
 
-Next to DiffusionGemma, run `docker compose --profile clm up -d` and add
+Next to DiffusionGemma, run `docker compose -f docker-compose.0.7.yml --profile clm up -d` and add
 `clm-v0.1=http://clm:8080` to `OPENJEV_MODEL_ROUTES`. CLM runs its own vLLM, so lower the
 `openjev` service's `OPENJEV_GPU_UTIL` to leave it room; `OPENJEV_CLM_GPU_UTIL` (default 0.12) is its
 share of the GPU.
@@ -515,7 +630,7 @@ docker run -d --gpus all --ipc host -p 127.0.0.1:8084:8080 \
   -v ~/.cache/huggingface:/root/.cache/huggingface openjev-jevk5
 ```
 
-Next to DiffusionGemma, run `docker compose --profile jevk5 up -d` and add
+Next to DiffusionGemma, run `docker compose -f docker-compose.0.7.yml --profile jevk5 up -d` and add
 `jevk5-0.3=http://jevk5:8080` to `OPENJEV_MODEL_ROUTES`, as for CLM. `OPENJEV_JEVK5_GPU_UTIL`
 (default 0.12) is its share of the GPU.
 
@@ -588,7 +703,7 @@ docker run -d --gpus all --ipc host -p 127.0.0.1:8085:8080 \
   -v ~/.cache/huggingface:/root/.cache/huggingface openjev-clef
 ```
 
-Next to DiffusionGemma, run `docker compose --profile clef up -d` and add
+Next to DiffusionGemma, run `docker compose -f docker-compose.0.7.yml --profile clef up -d` and add
 `clef-flash-1.0=http://clef:8080` to `OPENJEV_MODEL_ROUTES`. `OPENJEV_CLEF_GPU_UTIL` (default 0.15)
 is its share of the GPU; `OPENJEV_CLEF_BACKEND=clef` serves the 27B instead.
 
@@ -669,6 +784,9 @@ option, images, chat, and the encoder models that the server lists.
 
 ## License
 
-Apache-2.0. The DiffusionGemma weights are Apache-2.0 (NVIDIA / Google). Laya
+Apache-2.0. pplx-decider-v1.3 (Perplexity) is Apache-2.0; OpenJev runs its own protocol code
+from the checkpoint. d1-2B (Liquid AI) is under the
+[LFM Open License v1.0](https://huggingface.co/LiquidAI/d1-2B/blob/main/LICENSE), which allows
+commercial use by organizations under $10M of annual revenue. The DiffusionGemma weights are Apache-2.0 (NVIDIA / Google). Laya
 (Nandakishor M / Convai Innovations) and Verdict (Heman10x) are Apache-2.0, weights and code.
 `openjev/encoders.py` adapts Verdict's prompt format and calibration from its repository.

@@ -1,7 +1,7 @@
 # d1-2B (d1-2b): Liquid AI's decision model on llama.cpp's llama-server, which reads d1's questions
 # itself (POST /v1/systemone, all of a request's questions in one pass), behind the OpenJev API
 # (openjev.encoders.D1Engine), as one container.
-#   docker build -f docker/Dockerfile.d1 -t razorback16/openjev-d1 .
+#   docker build -f docker/Dockerfile.d1 -t razorback16/openjev-d1:1.0.0 .
 # The weights are LiquidAI/d1-2B-GGUF's Q8_0 and its Q8_0 vision projector, downloaded on first
 # start into the Hugging Face cache (mount it); OPENJEV_D1_QUANT picks another quantization.
 # The CUDA 12.8 build: the cuda13 images need a CUDA 13.5 driver (595 drivers are 13.2).
