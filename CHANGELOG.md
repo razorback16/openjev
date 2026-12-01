@@ -15,11 +15,22 @@ OpenJev 1.0 serves two new models: `openjev-1.0` in the `openjev` 1.0.0 image an
 - Isolated question layout, the default (`OPENJEV_DECIDER_MODE=isolated`): the state is read
   once for all of a request's questions, as Perplexity trained the model, 2x to 8x faster than
   reading each question on its own (`separate`, still available).
-- `d1-2b`: Liquid AI's [d1-2B](https://huggingface.co/LiquidAI/d1-2B) on llama.cpp's
-  `llama-server`, which reads all of a request's questions in one pass.
+- `d1-2b`: Liquid AI's [d1-2B](https://huggingface.co/LiquidAI/d1-2B) in bf16 on Liquid AI's own
+  transformers code (`trust_remote_code`, pinned revision), which reads all of a request's
+  questions in one pass. OpenJev batches concurrent requests into one forward pass, up to 8,192
+  tokens (`OPENJEV_D1_BATCH_TOKENS`). JevBench public: 76.6%.
 - `d1-3b`: Liquid AI's [d1-3B](https://huggingface.co/LiquidAI/d1-3B) (3.1B, LFM2.5-VL-3B,
-  32,768 tokens) in the same `openjev-d1` image, with `OPENJEV_BACKEND=d1-3b`
-  (`OPENJEV_D1=d1-3b` in compose).
+  32,768 tokens) in the same `openjev-d1` image and on the same code, with
+  `OPENJEV_BACKEND=d1-3b` (`OPENJEV_D1=d1-3b` in compose). JevBench public: 74.9%.
+- The d1 image compiles the model with `torch.compile`, one layer at a time, and warms up a grid
+  of request shapes before `/health` answers, so no request waits for a compile; a shape the
+  warm-up missed is read without compiling (`OPENJEV_D1_NEW_SHAPES`). The `d1-cache` volume keeps
+  the kernels across restarts. d1 then limits its GPU memory to the warm-up's peak plus 0.25 GiB
+  (`OPENJEV_D1_GPU_MEMORY` sets it instead), and in compose starts after OpenJev 1.0 is healthy.
+- `OPENJEV_D1_DEVICE=cuda:0,cuda:1` splits d1-2B over two GPUs, about 2.8 GB on each, at about
+  the speed of one; the 2x RTX 3090 and 2x RTX 4090 settings use it. On two RTX 3090s, d1-2B reads
+  a 100-token state at 104 req/s and a 1k-token state at 25 req/s (32 at a time). d1-3B runs on
+  one GPU.
 - Settings for 2x RTX 3090, 2x RTX 4090 and 1x RTX PRO 6000 (`docker/hardware`), with W8A8 and
   FP8 quantizations made by `scripts/decider`. Measured agreement with Perplexity's runtime:
   98.2% to 98.6% of top answers in isolated mode, 99.3% in separate mode.

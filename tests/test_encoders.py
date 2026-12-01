@@ -811,34 +811,46 @@ def test_decider_plugin_accepts_format_2(monkeypatch, tmp_path):
     assert seen[-1] == {"format_version": 1}
 
 
-# ---------------------------------------------------------------------------- d1-2B (llama.cpp)
+# ---------------------------------------------------------------------------- d1-2B and d1-3B (transformers)
+
+D1_ANSWERS = {"team": {"type": "choice", "probabilities": {"billing": 0.6, "outage": 0.3, "feature": 0.1}},
+              "tone": {"type": "score", "probabilities": {"2": 0.7, "0": 0.1, "1": 0.2}},
+              "urgent": {"type": "noul", "noul": 0.8}}
+
+
+class FakeD1Model:
+    """The checkpoint's `system_one_batch`: answers each request, or fails as the real one does."""
+
+    def __init__(self):
+        self.calls = []
+
+    def system_one_batch(self, requests):
+        from openjev.d1 import TooLong
+
+        self.calls.append(requests)
+        for state, _, _ in requests:
+            if state == "over the limit":
+                raise TooLong(9001)
+            if state == "bad":
+                raise ValueError("question 'urgent': instructions must be text")
+        return [{"answers": {k: D1_ANSWERS[k] for k in qs}, "usage": {"input_tokens": 111, "output_tokens": 0}}
+                for _, qs, _ in requests]
+
+
+def stub_d1(cls):
+    class Stub(cls):
+        def _load(self):
+            self.model, self.torch = FakeD1Model(), SimpleNamespace(OutOfMemoryError=MemoryError)
+
+    return Stub
+
 
 @pytest.fixture
 def d1_client(monkeypatch):
-    sent = []
+    from openjev.d1 import D1Engine
 
-    def handler(request):
-        body = json.loads(request.content)
-        sent.append(body)
-        if body["state"] == "too long":
-            return httpx.Response(400, json={"error": {"code": 400, "message": "the request exceeds the context",
-                                                       "type": "invalid_request_error"}})
-        if body["state"] == "over the batch":
-            return httpx.Response(500, json={"error": {"code": 500, "type": "server_error", "message":
-                "input (9001 tokens) is too large to process. increase the physical batch size (current batch size: 8192)"}})
-        answers = {"team": {"type": "choice", "probabilities": {"billing": 0.6, "outage": 0.3, "feature": 0.1}},
-                   "tone": {"type": "score", "probabilities": {"2": 0.7, "0": 0.1, "1": 0.2}},
-                   "urgent": {"type": "noul", "noul": 0.8}}
-        return httpx.Response(200, json={"model": "/m/d1.gguf", "answers": {k: answers[k] for k in body["questions"]},
-                                         "usage": {"input_tokens": 111, "output_tokens": 0}})
-
-    class StubD1(encoders.D1Engine):
-        async def start(self):
-            self.http = httpx.AsyncClient(base_url="http://d1", transport=httpx.MockTransport(handler))
-
-    monkeypatch.setitem(encoders.ENGINES, "d1", StubD1)
+    monkeypatch.setitem(encoders.ENGINES, "d1", stub_d1(D1Engine))
     with TestClient(create_app(Settings(backend="d1", warmup=False))) as c:
-        c.sent = sent
         yield c
 
 
@@ -853,36 +865,82 @@ def test_d1_answers_in_the_callers_option_order(d1_client):
     assert a["team"]["probabilities"]["billing"] == pytest.approx(0.6)
     assert a["tone"]["score"] == pytest.approx(0.2 + 2 * 0.7)
     assert a["urgent"]["noul"] == pytest.approx(0.8)
-    (sent,) = d1_client.sent  # one pass for all the questions
-    assert sent["questions"]["urgent"] == {"type": "noul", "criteria": {},
-                                           "instructions": "Does the customer need a reply within the hour?"}
+    (call,) = d1_client.app.state.engine.model.calls  # one read for all the questions
+    ((state, questions, media),) = call
+    assert questions["urgent"] == {"type": "noul", "criteria": {},
+                                   "instructions": "Does the customer need a reply within the hour?"}
+    assert media == []
 
 
-def test_d1_upstream_errors_are_400s(d1_client):
-    r = d1_client.post("/v1/systemone", json=dict(REQUEST, model="d1-2b", state="too long"))
-    assert r.status_code == 400
-    assert "exceeds the context" in r.text
+def test_d1_reads_images_as_pictures(d1_client):
+    from PIL import Image
+
+    buf = io.BytesIO()
+    Image.new("RGB", (8, 8), (255, 0, 0)).save(buf, "PNG")
+    url = "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode()
+    r = d1_client.post("/v1/systemone", json=dict(REQUEST, model="d1-2b", images=[url]))
+    assert r.status_code == 200, r.text
+    ((_, _, media),) = d1_client.app.state.engine.model.calls[-1]
+    assert [im.size for im in media] == [(8, 8)]
 
 
-def test_d1_request_over_the_batch_is_a_400(d1_client):
-    r = d1_client.post("/v1/systemone", json=dict(REQUEST, model="d1-2b", state="over the batch"))
+def test_d1_request_over_its_tokens_is_a_400(d1_client):
+    r = d1_client.post("/v1/systemone", json=dict(REQUEST, model="d1-2b", state="over the limit"))
     assert r.status_code == 400, r.text
-    assert "9001 tokens, more than the 8192" in r.text
+    assert "9001 tokens, more than the 8192 d1-2b reads at once" in r.text
+
+
+def test_d1_checkpoint_refusals_are_400s(d1_client):
+    r = d1_client.post("/v1/systemone", json=dict(REQUEST, model="d1-2b", state="bad"))
+    assert r.status_code == 400, r.text
+    assert "instructions must be text" in r.text
+
+
+def test_d1_batches_up_to_its_token_budget():
+    from openjev.d1 import D1Engine
+
+    engine = D1Engine(Settings(backend="d1", d1_batch_tokens=100))
+    short, long = ("x" * 30, {"q": {}}, []), ("x" * 600, {"q": {}}, [])  # costs 50 and 240
+    assert engine._fill([short, short, short]) == [short, short]
+    assert engine._fill([long, short]) == [long]  # a request over the budget is read alone
+
+
+def test_d1_one_bad_request_does_not_fail_its_batch():
+    import asyncio
+
+    from openjev.d1 import D1Engine
+
+    engine = stub_d1(D1Engine)(Settings(backend="d1", warmup=False))
+    engine._load()
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        futs = [loop.create_future() for _ in range(3)]
+        states = ["ok", "over the limit", "fine"]
+        await asyncio.to_thread(engine._run, [((st, {"urgent": {}}, []), f, loop) for st, f in zip(states, futs)])
+        return await asyncio.gather(*futs, return_exceptions=True)
+
+    ok, too_long, fine = asyncio.run(run())
+    assert ok["answers"]["urgent"]["noul"] == fine["answers"]["urgent"]["noul"] == 0.8
+    assert "9001 tokens" in str(too_long)
+    assert len(engine.model.calls) == 4  # the batch, then each request alone
 
 
 def test_d1_3b_is_served_under_its_own_name(monkeypatch):
-    class StubD13B(encoders.D13BEngine):
-        async def start(self):
-            self.http = httpx.AsyncClient(base_url="http://d1", transport=httpx.MockTransport(
-                lambda req: httpx.Response(200, json={"answers": {"urgent": {"type": "noul", "noul": 0.8}},
-                                                      "usage": {"input_tokens": 9, "output_tokens": 0}})))
+    from openjev.d1 import D13BEngine
 
-    monkeypatch.setitem(encoders.ENGINES, "d1-3b", StubD13B)
+    monkeypatch.setitem(encoders.ENGINES, "d1-3b", stub_d1(D13BEngine))
     with TestClient(create_app(Settings(backend="d1-3b", warmup=False))) as c:
         assert [m["name"] for m in c.get("/v1/models").json()["models"]] == ["d1-3b"]
         body = {"model": "d1-3b", "state": "x", "questions": {"urgent": {"type": "noul", "instructions": "?"}}}
         assert c.post("/v1/systemone", json=body).json()["model"] == "d1-3b"
         assert c.post("/v1/systemone", json=dict(body, model="d1-2b")).status_code == 400
+        assert c.app.state.engine.max_tokens == 32768
+
+
+def test_d1_new_shapes_setting_is_checked():
+    with pytest.raises(ValueError, match="OPENJEV_D1_NEW_SHAPES"):
+        Settings(d1_new_shapes="sometimes")
 
 
 def test_d1_2b_backend_name(monkeypatch):

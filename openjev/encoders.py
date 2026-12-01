@@ -47,7 +47,6 @@ import logging
 import math
 import os
 import pathlib
-import re
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -413,7 +412,7 @@ class JevK5Engine(EncoderEngine):
     def letter_logprobs(self, prompt, count):
         """The first ``count`` letters' logprobs at the answer position, and the prompt's tokens.
         A softmax over them is a softmax over their logits: the full vocabulary's normaliser
-        cancels, as jevk5's llama.cpp client notes."""
+        cancels, as jevk5's own client notes."""
         ids = self.letter_ids[:count]
         d = self._post("/v1/completions", {
             "model": self.s.upstream_model, "prompt": prompt, "add_special_tokens": False,
@@ -680,57 +679,6 @@ class DeciderEngine(ClefEngine):
         return probs, sum(enc.length for enc in plan)
 
 
-# llama-server's 500 for a request longer than its micro-batch
-TOO_LONG = re.compile(r"input \((\d+) tokens\) is too large.*?batch size: (\d+)")
-
-
-class D1Engine(ClefEngine):
-    """d1-2B by Liquid AI (d1-3B below) on llama.cpp's llama-server at OPENJEV_UPSTREAM, which reads d1's
-    decisions itself (POST /v1/systemone, llama.cpp b11960 and newer): all of a request's
-    questions in one pass over the state and the images. OpenJev checks the request with its own
-    schema and errors, and passes the questions on as the caller wrote them."""
-
-    model_name = "d1-2b"
-
-    async def start(self):
-        self.http = httpx.AsyncClient(base_url=self.s.upstream, timeout=httpx.Timeout(self.s.forward_timeout, connect=5.0))
-        if self.s.warmup:
-            qs, _ = self.build_schema(WARMUP_QUESTIONS)
-            await self.read_async("warmup", qs)
-
-    async def close(self):
-        await self.http.aclose()
-
-    async def read_async(self, state, qs, images=None):
-        body = {"state": state,
-                "questions": {q["key"]: {"type": q["type"], "instructions": q["raw_instructions"] or "",
-                                         "criteria": q["criteria"]} for q in qs}}
-        if images:
-            body["images"] = [part["image_url"]["url"] for part in images]
-        r = await self.http.post("/v1/systemone", json=body)
-        too_long = r.status_code == 500 and TOO_LONG.search(r.text)
-        if too_long:
-            # llama.cpp reads a request in one micro-batch: over it is the request's fault, a 400
-            raise SchemaError(f"The request is {too_long[1]} tokens, more than the {too_long[2]} "
-                              f"{self.model_name} reads at once. Shorten the state or send fewer images.")
-        if 400 <= r.status_code < 500:
-            try:
-                msg = r.json().get("error", {}).get("message") or r.text
-            except ValueError:
-                msg = r.text
-            raise Upstream(str(msg)[:500])  # a state over the context, say
-        r.raise_for_status()
-        out = r.json()
-        probs = []
-        for q in qs:
-            a = out["answers"][q["key"]]
-            if q["type"] == "noul":
-                probs.append([a["noul"], 1 - a["noul"]])
-            else:  # a choice by option name, a score by level index, as Jev's answers are keyed
-                probs.append([a["probabilities"][name] for name, _ in q["choices"]])
-        return probs, out["usage"]["input_tokens"]
-
-
 def decode_image(part):
     """A PIL image from an OpenAI-style image part (api.image_parts has checked its type and size)."""
     from PIL import Image
@@ -739,12 +687,18 @@ def decode_image(part):
     return Image.open(io.BytesIO(base64.b64decode(data))).convert("RGB")  # a GIF reads as its first frame
 
 
-class D13BEngine(D1Engine):
-    """d1-3B by Liquid AI (on LFM2.5-VL-3B, 32,768 tokens), served like d1-2B."""
+class _Engines(dict):
+    """The backends by OPENJEV_BACKEND; d1's (openjev.d1, which builds on EncoderEngine) on first use."""
 
-    model_name = "d1-3b"
+    def __missing__(self, key):
+        if key not in ("d1", "d1-3b"):
+            raise KeyError(key)
+        from .d1 import D13BEngine, D1Engine
+
+        for name, engine in (("d1", D1Engine), ("d1-3b", D13BEngine)):
+            self.setdefault(name, engine)
+        return self[key]
 
 
-ENGINES = {"laya": LayaEngine, "verdict": VerdictEngine, "clm": ClmEngine, "jevk5": JevK5Engine,
-           "clef": ClefEngine, "clef-flash": ClefFlashEngine, "decider": DeciderEngine,
-           "d1": D1Engine, "d1-3b": D13BEngine}
+ENGINES = _Engines({"laya": LayaEngine, "verdict": VerdictEngine, "clm": ClmEngine, "jevk5": JevK5Engine,
+                    "clef": ClefEngine, "clef-flash": ClefFlashEngine, "decider": DeciderEngine})

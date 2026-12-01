@@ -94,7 +94,7 @@ curl https://api.codiv.ai/v1/systemone \
 |---|---|
 | `POST /v1/systemone` | `{state, model, questions}` → `{model, answers, usage}` |
 | `POST /v1/decisions` | OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions): `{model, input, questions: [...]}` → `{model, answers: [...], usage}` ([below](#openai-decisions-api)) |
-| `POST /v1/chat/completions` | OpenAI-style text generation with model `diffusiongemma-26b`, in the 0.7 DiffusionGemma image only ([below](#text-generation)) |
+| `POST /v1/chat/completions` | OpenAI-style text generation with model `diffusiongemma-26b`, on a server that runs DiffusionGemma ([below](#text-generation)) |
 | `GET /v1/models` | the models the server runs: `openjev-1.0` and its alias `openjev-latest`, and `d1-2b` through `OPENJEV_MODEL_ROUTES`. The server also accepts `jev-latest` and `jev-preview`, so TypeSafe SDK defaults work; a server that runs another model alone maps them to that model. |
 
 Question types:
@@ -138,11 +138,12 @@ Differences from Jev:
 
 These optional request fields are OpenJev additions. A request without them behaves exactly
 like Jev. TypeSafe's SDKs never send them. They come from the example server in
-vllm-project/vllm#57250.
+vllm-project/vllm#57250. Every image model takes `images`; the other four are DiffusionGemma's,
+and the other models answer them with a 400.
 
 | Field | Values | What it does | Cost |
 |---|---|---|---|
-| `images` | up to 8 | Images for the questions, placed before the state. Each is a `data:image/...;base64,` URL or `{"content_type", "base64"}`. JPEG, PNG, WebP or GIF, 5 MB each. | about 280 input tokens per image |
+| `images` | up to 8 | Images for the questions, placed before the state. Each is a `data:image/...;base64,` URL or `{"content_type", "base64"}`. JPEG, PNG, WebP or GIF, 5 MB each. | input tokens by the image's size (about 280 for DiffusionGemma) |
 | `steps` | 1–8, default 1 | Denoise steps per read. More steps let the answers settle against each other. | same tokens, more GPU time |
 | `samples` | 1–32 | Read N times with different noise and average. This replaces the automatic re-reads. `samples: 1` gives one read, the fastest answer. | N × input tokens |
 | `think` | 0–4096 tokens | The model writes a thought, then reads the answers after it. The number is a hard cap, and a longer thought is cut. Give multi-step problems 512 or more. | input tokens twice, plus the thought as output tokens |
@@ -202,8 +203,8 @@ answer. Auth errors keep Jev's shape. OpenJev serves no `gpt-6-luna`: name an Op
 
 ### Text generation
 
-`POST /v1/chat/completions` generates text with the same model, OpenAI style. Use model
-`diffusiongemma-26b`. It supports streaming and tools. The server ignores sampling fields
+`POST /v1/chat/completions` generates text with DiffusionGemma, OpenAI style, on a server that
+runs it (or routes to one). Use model `diffusiongemma-26b`. It supports streaming and tools. The server ignores sampling fields
 (`temperature`, `seed`, penalties and similar) because vLLM refuses them for diffusion models.
 `max_tokens` defaults to 1024, with a cap of 8192. At most 8 generations run at once, so reads
 always have room. The MLX backend ignores `tools` and `logprobs` and does not return the thought.
@@ -213,8 +214,9 @@ always have room. The MLX backend ignores `tools` and `logprobs` and does not re
 OpenJev 1.0 runs two models in two containers. The `decider` container serves
 [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) on vLLM 0.34, as
 `openjev-1.0`, and passes `d1-2b` requests to the `d1` container, which runs
-[d1-2B](https://huggingface.co/LiquidAI/d1-2B) on llama.cpp's `llama-server`. So `:8080` serves
-both. Pick your GPUs' settings with `OPENJEV_HARDWARE`, one of the files in `docker/hardware`:
+[d1-2B](https://huggingface.co/LiquidAI/d1-2B) on Liquid AI's own transformers code ([d1](#d1)).
+So `:8080` serves both. Pick your GPUs' settings with `OPENJEV_HARDWARE`, one of the files in
+`docker/hardware`:
 
 ```bash
 git clone https://github.com/razorback16/openjev && cd openjev
@@ -224,9 +226,9 @@ curl localhost:8080/v1/models
 
 | `OPENJEV_HARDWARE` | GPUs | OpenJev 1.0 | d1 |
 |---|---|---|---|
-| `rtx3090x2` | 2x RTX 3090 (24 GB, NVLink) | W8A8 checkpoint, split over both GPUs | split over both |
-| `rtx4090x2` | 2x RTX 4090 (24 GB) | the same as the 3090s (not measured) | split by layers |
-| `rtxpro6000` | 1x RTX PRO 6000 Blackwell (96 GB) | FP8 checkpoint | beside it |
+| `rtx3090x2` | 2x RTX 3090 (24 GB, NVLink) | W8A8 checkpoint, split over both GPUs | d1-2B split over both, about 2.8 GB on each |
+| `rtx4090x2` | 2x RTX 4090 (24 GB) | the same as the 3090s (not measured) | the same as the 3090s |
+| `rtxpro6000` | 1x RTX PRO 6000 Blackwell (96 GB) | FP8 checkpoint | beside it, 5.4 GB (9.2 GB for d1-3B) |
 
 pplx-decider-v1.3's bf16 weights (49 GiB) do not fit two 24 GB GPUs, and vLLM has no int8 kernels
 on Blackwell workstation GPUs (sm_120). So OpenJev 1.0 serves a quantization made for each: int8
@@ -242,8 +244,8 @@ on Blackwell workstation GPUs (sm_120). So OpenJev 1.0 serves a quantization mad
 | `razorback16/openjev:1.0.0` | `openjev-1.0`, or DiffusionGemma (`openjev-0.1` and `diffusiongemma-26b`) with `OPENJEV_BACKEND=diffusiongemma` |
 | `razorback16/openjev-decider:1.0.0` | the same image, `openjev-1.0` by default |
 | `razorback16/openjev-diffusiongemma:1.0.0` | the same image, DiffusionGemma by default |
-| `razorback16/openjev-d1:1.0.0` | `d1-2b`, or `d1-3b` with `OPENJEV_BACKEND=d1-3b`, on llama.cpp |
-| `razorback16/openjev-base:cu130-torch2.14` | CUDA 13, Python 3.12 and PyTorch 2.14, the base the vLLM image is built on |
+| `razorback16/openjev-d1:1.0.0` | `d1-2b`, or `d1-3b` with `OPENJEV_BACKEND=d1-3b`, on transformers |
+| `razorback16/openjev-base:cu130-torch2.14` | CUDA 13, Python 3.12 and PyTorch 2.14, the base both images are built on |
 
 The first three are one build (`docker/Dockerfile`, targets `openjev`, `decider` and
 `diffusiongemma`) on one vLLM, so they share every layer; a container serves one model. A setup
@@ -307,13 +309,7 @@ mode. States are JevBench text; the image is 1,600 × 1,000 pixels.
 | 1k tokens and an image | 3 | 0.80 s, 1.4 req/s | 0.44 s, 2.1 req/s |
 
 In separate mode on the 3090s, an 8k-token state with 3 questions takes 6.7 s, and with 8
-questions 20 s. d1-2B, measured on two RTX 3090s, reads a 1k-token state with 3 questions in
-0.10 s, and about 17 such requests per second.
-
-`OPENJEV_D1=d1-3b docker compose up -d` runs Liquid AI's d1-3B in place of d1-2B: 3.1B
-parameters, up to 32,768 tokens a request (raise `OPENJEV_D1_BATCH` to read more than 8,192), and
-about 1.5 GB more GPU memory. It is not measured beside OpenJev 1.0 on 24 GB GPUs. On JevBench
-public (231 questions), d1-2B answered 76.2% and d1-3B 74.5%.
+questions 20 s. [d1](#d1) has its own numbers.
 
 ### OpenJev 1.0 settings
 
@@ -327,14 +323,61 @@ The settings files in `docker/hardware` set these; the [general settings](#setti
 | `OPENJEV_TENSOR_PARALLEL` | GPUs to split OpenJev 1.0 over (default 1) |
 | `OPENJEV_KV_CACHE_BYTES` | a fixed KV cache per GPU, for GPUs shared with d1. Empty: vLLM sizes it from `OPENJEV_GPU_UTIL` |
 | `OPENJEV_CUSTOM_ALL_REDUCE` | `0` for NCCL in all of tensor parallelism's all-reduces, needed with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` |
-| `OPENJEV_D1_SPLIT` | d1 over several GPUs: `tensor`, `layer` or `none` (llama.cpp's `--split-mode`) |
-| `OPENJEV_D1_TENSOR_SPLIT` | how much of d1 each GPU holds, e.g. `1.3,0.7` |
-| `OPENJEV_D1_SLOTS` | d1 requests read side by side (default 8) |
-| `OPENJEV_D1_BATCH` | d1's longest request in tokens (default 8192; d1-3B reads up to 32768) |
-| `OPENJEV_D1` | in `docker-compose.yml`, the d1 the stack runs: `d1-2b` (default) or `d1-3b` |
+| `OPENJEV_D1_DEVICE` | where d1 runs: `cuda:1`, or `cuda:0,cuda:1` to split d1-2B over two GPUs ([d1](#d1)) |
 
-Both models take text and up to 8 images. `steps` above 1, `samples` above 1, `think` and
+All three models take text and up to 8 images. `steps` above 1, `samples` above 1, `think` and
 `sequential` get a 400. pplx-decider-v1.3's span extraction (locate) is not served.
+
+### d1
+
+The `d1` container runs [d1-2B](https://huggingface.co/LiquidAI/d1-2B) or
+[d1-3B](https://huggingface.co/LiquidAI/d1-3B) in bf16 on Liquid AI's own transformers code,
+which ships with the weights (`trust_remote_code`, at a revision pinned in `openjev/d1.py`). d1
+reads all of a request's questions in one pass. OpenJev batches concurrent requests into one
+forward pass, up to 8,192 tokens in all.
+
+Before `/health` answers, the server compiles the model with `torch.compile`, one layer at a
+time, and reads a grid of request shapes, so a real request does not wait for a compile. A shape
+the warm-up missed is read without compiling. The first start compiles for a few minutes. The
+`d1-cache` volume keeps the kernels, and later starts take under a minute. After the warm-up, d1
+limits its GPU memory to the warm-up's peak plus 0.25 GiB, so it never takes memory that
+OpenJev 1.0 needs. A request that does not fit in the limit gets a 529.
+
+`OPENJEV_D1=d1-3b docker compose up -d` runs d1-3B in place of d1-2B: 3.1B parameters and up to
+32,768 tokens a request. d1-3B runs on one GPU only, and its 9.2 GB do not fit beside OpenJev 1.0
+on 24 GB GPUs. Name one GPU with `OPENJEV_D1_DEVICE` (for example `cuda:1`), or run it on the
+RTX PRO 6000.
+
+Measured with JevBench text states and a 1,600 × 1,000 image. Each cell gives the median latency
+at one request at a time, then requests per second at 32 at a time. The 3090s were measured from
+another machine on the LAN.
+
+| Request | d1-2B, 2x RTX 3090 (split) | d1-2B, RTX PRO 6000 | d1-3B, RTX PRO 6000 |
+|---|---|---|---|
+| 100 tokens, 1 question | 64 ms, 104 req/s | 7 ms, 279 req/s | 7 ms, 238 req/s |
+| 100 tokens, 4 questions | 72 ms, 60 req/s | 10 ms, 160 req/s | 12 ms, 88 req/s |
+| 1k tokens, 1 question | 82 ms, 25 req/s | 16 ms, 68 req/s | 23 ms, 46 req/s |
+| 1k tokens, 4 questions | 87 ms, 22 req/s | 19 ms, 57 req/s | 27 ms, 36 req/s |
+| 4k tokens, 1 question | 161 ms, 8.0 req/s | 51 ms, 21 req/s | 72 ms, 13 req/s |
+| 1k tokens and an image | 212 ms, 7.5 req/s | 74 ms, 21 req/s | 138 ms, 10 req/s |
+
+GPU memory, `nvidia-smi`'s value with the CUDA context: d1-2B 5.4 GB on one GPU, or about 2.8 GB
+on each of two; d1-3B 9.2 GB. One RTX 3090 holding all of d1-2B is about as fast as two. On two
+RTX 3090s beside OpenJev 1.0, under 8k- to 28k-token decider requests and d1 traffic together,
+neither model ran out of memory, with about 0.8 GB free on each GPU at the peak. On JevBench public
+(231 questions), d1-2B answers 76.6% and d1-3B 74.9%.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `OPENJEV_D1` | `d1-2b` | in `docker-compose.yml`, the d1 the stack runs: `d1-2b` or `d1-3b` |
+| `OPENJEV_D1_DEVICE` | `OPENJEV_DEVICE`, else the first GPU | the device, such as `cuda:1`. Two, such as `cuda:0,cuda:1`, split d1-2B's layers over both GPUs (d1-3B refuses to start) |
+| `OPENJEV_D1_MAX_TOKENS` | the model's: 8192 for d1-2B, 32768 for d1-3B | the longest request, images and questions included. A longer one gets a 400 |
+| `OPENJEV_D1_BATCH_TOKENS` | `8192` | the most tokens of concurrent requests read in one forward pass |
+| `OPENJEV_D1_WORKERS` | `3` | batches prepared at once. Their forward passes take turns on the GPU |
+| `OPENJEV_D1_GPU_MEMORY` | unset | GPU memory limit in GiB, shared by the GPUs it runs on. Unset: the warm-up's peak plus 0.25 GiB on each |
+| `OPENJEV_D1_COMPILE` | `1` | `0` runs without `torch.compile`: a faster start, and on the RTX PRO 6000 50% to 80% of the throughput on text |
+| `OPENJEV_D1_NEW_SHAPES` | `eager` | a shape the warm-up missed: `eager` reads it without compiling; `compile` compiles it and logs the recompile |
+| `OPENJEV_D1_REPO`, `OPENJEV_D1_REVISION` | Liquid AI's checkpoint, pinned | other weights on the same code |
 
 ## How DiffusionGemma reads (0.7)
 
@@ -371,9 +414,9 @@ Question ids never go to the model. It sees `q1`, `q2`, `q3`.
 The vLLM part is [vllm-project/vllm#57250](https://github.com/vllm-project/vllm/pull/57250),
 merged on 2026-09-22. It adds seeded canvases, read-only steps, step caps and pinned canvas
 positions for DiffusionGemma. `openjev/engine.py` adapts that PR's `structured_server.py`
-example, with async I/O, bounded concurrency and backpressure. The image pins upstream vLLM main
-at `a3e0243b`, which has every DiffusionGemma fix merged since; [CHANGELOG.md](CHANGELOG.md)
-lists them.
+example, with async I/O, bounded concurrency and backpressure. The 1.0.0 image runs vLLM 0.34;
+the 0.7.0 image pins upstream main at `a3e0243b`. [CHANGELOG.md](CHANGELOG.md) lists the
+DiffusionGemma fixes in each.
 
 ## Run OpenJev 0.7's models
 
@@ -730,8 +773,8 @@ The backbone runs on vLLM inside the API server, with the head in vLLM's pooler
 The head needs each request's question and option spans, which vLLM's HTTP pooling API cannot
 carry. vLLM batches concurrent requests. Images go before the state, as Clef was trained.
 
-The `clef` image (`docker/Dockerfile.clef`) has the same vLLM commit as the OpenJev image, without
-its DiffusionGemma patches, so Clef can move to a newer vLLM on its own. It serves Clef-flash by
+The `clef` image (`docker/Dockerfile.clef`) has the vLLM commit of DiffusionGemma's 0.7.0 image
+(`a3e0243b`), without its DiffusionGemma patches, so Clef can move to a newer vLLM on its own. It serves Clef-flash by
 default; `OPENJEV_BACKEND=clef` serves the 27B.
 
 ```bash
@@ -772,7 +815,7 @@ that backend's section: [Apple silicon](#apple-silicon), [Small encoder models](
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `OPENJEV_BACKEND` | `vllm` | `decider` for [OpenJev 1.0](#openjev-10), `d1` (or `d1-2b`) for d1-2B, `d1-3b` for d1-3B; `diffusiongemma` (or `vllm`) for DiffusionGemma on vLLM, `mlx` to run it in-process on Apple silicon. `laya` or `verdict` for a [small encoder model](#small-encoder-models), `clm` for [CLM](#clm), `jevk5` for [JevK5](#jevk5), `clef` or `clef-flash` for [Clef](#clef) |
+| `OPENJEV_BACKEND` | `vllm` (each image sets its own) | `decider` for [OpenJev 1.0](#openjev-10), `d1` (or `d1-2b`) for d1-2B, `d1-3b` for d1-3B; `diffusiongemma` (or `vllm`) for DiffusionGemma on vLLM, `mlx` to run it in-process on Apple silicon. `laya` or `verdict` for a [small encoder model](#small-encoder-models), `clm` for [CLM](#clm), `jevk5` for [JevK5](#jevk5), `clef` or `clef-flash` for [Clef](#clef) |
 | `OPENJEV_MODEL_ROUTES` | unset | `name=url,...`: other OpenJev servers. A request for one of these model names goes to that server unchanged. |
 | `OPENJEV_FORWARD_TIMEOUT` | `300` | seconds before a request forwarded to another OpenJev server is a 503 |
 | `OPENJEV_UPSTREAM` | unset | external vLLM server URL. When set, the container does not start its own |
@@ -794,7 +837,7 @@ that backend's section: [Apple silicon](#apple-silicon), [Small encoder models](
 | `OPENJEV_GEN_MAX_INFLIGHT` | `8` | text generations that run at once |
 | `OPENJEV_GEN_MAX_QUEUE` | `32` | waiting generations before the server returns 529 |
 | `OPENJEV_GEN_MAX_TOKENS` | `8192` | cap on `max_tokens` for text generation |
-| `OPENJEV_WARMUP` | `1` | `0` skips the warmup requests before the API opens. Warmup saves the first users several seconds of compilation. |
+| `OPENJEV_WARMUP` | `1` | `0` skips the warm-up requests before the API opens. The warm-up saves the first users several seconds of compilation, and sets d1's memory limit. |
 
 ## Caveats
 

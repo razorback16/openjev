@@ -13,50 +13,12 @@ set -euo pipefail
 if [[ -n "${OPENJEV_UPSTREAM:-}" ]]; then
   exec python -m openjev
 fi
-# Clef and OpenJev 1.0 (decider) run vLLM inside the API server, not as a second process
-if [[ "${OPENJEV_BACKEND:-vllm}" =~ ^(clef|clef-flash|decider)$ ]]; then
+# Clef and OpenJev 1.0 (decider) run vLLM inside the API server, not as a second process, and
+# d1-2B and d1-3B (d1, d1-3b) run on transformers inside it (openjev/d1.py)
+if [[ "${OPENJEV_BACKEND:-vllm}" =~ ^(clef|clef-flash|decider|d1|d1-3b)$ ]]; then
   exec python -m openjev
 fi
 
-if [[ "${OPENJEV_BACKEND:-vllm}" =~ ^(d1|d1-3b)$ ]]; then
-  # d1-2B (d1) or d1-3B (d1-3b) on llama.cpp's llama-server, which answers /v1/systemone itself.
-  # A request is read in one micro-batch (its attention is not causal), so OPENJEV_D1_BATCH is the
-  # longest request in tokens (8192: a picture's full 4,096 tokens and a long state; d1-3B reads
-  # up to 32768); it also sizes the compute buffer, about 1.2 GB at 8192 for d1-2B.
-  # OPENJEV_D1_SLOTS requests run side by side.
-  # OPENJEV_D1_SPLIT=tensor splits d1 over all the container's GPUs (llama.cpp's tensor mode),
-  # as beside OpenJev 1.0 on the desktop's two 3090s; OPENJEV_D1_TENSOR_SPLIT weights it.
-  if [[ "$OPENJEV_BACKEND" == d1-3b ]]; then
-    NAME=d1-3B ALIAS=d1-3b DEFAULT_REV=bb1e436ea78eb96a3f1acb6da865f70c2fbeb563
-  else
-    NAME=d1-2B ALIAS=d1-2b DEFAULT_REV=4a181094d1b6addfaa3a0956f78e7ab2aa406a0c
-  fi
-  REPO="${OPENJEV_D1_REPO:-LiquidAI/$NAME-GGUF}" QUANT="${OPENJEV_D1_QUANT:-Q8_0}"
-  REV="${OPENJEV_D1_REVISION:-$DEFAULT_REV}"
-  read -r MODEL MMPROJ < <(python - "$REPO" "$NAME" "$QUANT" "$REV" <<'PY'
-import sys
-from huggingface_hub import hf_hub_download
-repo, name, quant, rev = sys.argv[1:]
-print(hf_hub_download(repo, f"{name}-{quant}.gguf", revision=rev),
-      hf_hub_download(repo, f"mmproj-{name}-Q8_0.gguf", revision=rev))
-PY
-)
-  SLOTS="${OPENJEV_D1_SLOTS:-8}" BATCH="${OPENJEV_D1_BATCH:-8192}"
-  SPLIT=(--split-mode "${OPENJEV_D1_SPLIT:-none}")
-  [[ -n "${OPENJEV_D1_TENSOR_SPLIT:-}" ]] && SPLIT+=(--tensor-split "$OPENJEV_D1_TENSOR_SPLIT")
-  /app/llama-server -m "$MODEL" --mmproj "$MMPROJ" --alias "$ALIAS" --host 127.0.0.1 --port 8000 \
-    -ngl 999 -b "$BATCH" -ub "$BATCH" -np "$SLOTS" -c $((SLOTS * BATCH)) "${SPLIT[@]}" \
-    -fa on -ctk q8_0 -ctv q8_0 ${OPENJEV_LLAMA_ARGS:-} &
-  LLAMA=$!
-  until curl -sf http://127.0.0.1:8000/health >/dev/null; do
-    kill -0 "$LLAMA" 2>/dev/null || { echo "llama-server exited" >&2; exit 1; }
-    sleep 2
-  done
-  export OPENJEV_UPSTREAM=http://127.0.0.1:8000
-  python -m openjev &
-  wait -n
-  exit 1
-fi
 
 if [[ "${OPENJEV_BACKEND:-vllm}" == clm ]]; then
   # CLM's heads were trained on Qwen3-8B's last-token embeddings, as vLLM's pooling runner

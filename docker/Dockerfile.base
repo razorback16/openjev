@@ -1,11 +1,11 @@
 # The base of the OpenJev images: CUDA runtime, Python 3.12 and PyTorch. Two tags:
 #   docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.14 .
-#       OpenJev 1.0's vLLM image (docker/Dockerfile)
+#       OpenJev 1.0's images: vLLM (docker/Dockerfile) and d1 (docker/Dockerfile.d1)
 #   docker build -f docker/Dockerfile.base --build-arg TORCH_VERSION=2.13.0 \
 #       -t razorback16/openjev-base:cu130-torch2.13 .
 #       the 0.7 images: laya, verdict, clm, jevk5, clef
-# d1's image starts from llama.cpp's instead. Images on one tag share its layers (about 9 GB), so
-# a server that runs several of them stores these once.
+# Images on one tag share its layers (about 9 GB), so a server that runs several of them stores
+# these once.
 # Tag it by what it holds, not by the OpenJev version: a new tag only when CUDA or torch moves.
 #
 # The CUDA base image carries only the driver shims. torch's wheel brings its own CUDA 13.0

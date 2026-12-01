@@ -119,6 +119,24 @@ class Settings:
     # messages (a long prefill's go to NCCL anyway) and can't run with expandable_segments:True,
     # which a 32k-token prefill beside another server needs against fragmentation.
     custom_all_reduce: bool = field(default_factory=lambda: _env("OPENJEV_CUSTOM_ALL_REDUCE", "1") == "1")
+    # d1-2B and d1-3B (OPENJEV_BACKEND=d1 or d1-3b) on their own transformers code in this process (openjev.d1).
+    # BATCH_TOKENS: the most tokens concurrent requests are read with in one call (and one forward);
+    # WORKERS: threads preparing requests (tokenizer, picture processor) while another reads;
+    # MAX_TOKENS: the longest request, 0 for the model's own (8,192 for d1-2B, 32,768 for d1-3B);
+    # GPU_MEMORY: a cap in GiB, 0 for the warm-up's peak plus 0.25 GiB; COMPILE=0 runs eagerly.
+    # REPO and REVISION: another copy of the weights (empty: the release at the revision in openjev.d1).
+    d1_batch_tokens: int = field(default_factory=lambda: int(_env("OPENJEV_D1_BATCH_TOKENS", "8192")))
+    d1_workers: int = field(default_factory=lambda: int(_env("OPENJEV_D1_WORKERS", "3")))
+    d1_max_tokens: int = field(default_factory=lambda: int(_env("OPENJEV_D1_MAX_TOKENS", "0")))
+    d1_gpu_memory: float = field(default_factory=lambda: float(_env("OPENJEV_D1_GPU_MEMORY", "0")))
+    d1_compile: bool = field(default_factory=lambda: _env("OPENJEV_D1_COMPILE", "1") != "0")
+    # A request shape the warm-up did not compile: eager reads it uncompiled, compile compiles it (the
+    # request waits, and the log names the shape)
+    d1_new_shapes: str = field(default_factory=lambda: _env("OPENJEV_D1_NEW_SHAPES", "eager"))
+    d1_repo: str = field(default_factory=lambda: _env("OPENJEV_D1_REPO", ""))
+    # DEVICE: the GPU d1 runs on (cuda:1), empty for OPENJEV_DEVICE's
+    d1_device: str = field(default_factory=lambda: _env("OPENJEV_D1_DEVICE", ""))
+    d1_revision: str = field(default_factory=lambda: _env("OPENJEV_D1_REVISION", ""))
     warmup: bool = field(default_factory=lambda: _env("OPENJEV_WARMUP", "1") != "0")
     # Other System One models served by other OpenJev containers: "name=url,name=url".
     # A request for one of them is passed through unchanged, so one origin serves all.
@@ -131,11 +149,13 @@ class Settings:
         positive = ("canvas", "canvas_step", "max_inflight", "max_questions", "max_body_bytes",
                     "max_image_bytes", "gen_max_inflight", "gen_max_tokens", "mlx_max_prompt",
                     "encoder_batch", "clm_workers", "jevk5_workers", "clef_max_tokens", "clef_max_num_seqs", "decider_max_tokens",
-                    "tensor_parallel", "forward_timeout")
+                    "d1_batch_tokens", "d1_workers", "tensor_parallel", "forward_timeout")
         for name in positive:
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1, got {getattr(self, name)!r} "
                                  f"(OPENJEV_{name.upper()})")
+        if self.d1_new_shapes not in ("eager", "compile"):
+            raise ValueError(f"OPENJEV_D1_NEW_SHAPES is eager or compile, not {self.d1_new_shapes!r}")
         for name in ("max_queue", "gen_max_queue", "max_images"):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative, got {getattr(self, name)!r} "
@@ -209,13 +229,13 @@ ENCODER_MODELS = {
                 "release_date": "2026-11-30"},
     "d1": {"name": "d1-2b",
            "description": "d1-2B by Liquid AI (huggingface.co/LiquidAI/d1-2B, LFM Open License v1.0): a 1.9B decision "
-                          "model on LFM3-VL-2B that reads every question in one forward pass, here its Q8_0 GGUF "
-                          "(LiquidAI/d1-2B-GGUF) on llama.cpp. Text and images, 8,192 tokens.",
+                          "model on LFM3-VL-2B that reads every question in one forward pass, on Liquid AI's own "
+                          "transformers code. Text and images, 8,192 tokens.",
            "release_date": "2026-11-30"},
     "d1-3b": {"name": "d1-3b",
               "description": "d1-3B by Liquid AI (huggingface.co/LiquidAI/d1-3B, LFM Open License v1.0): a 3.1B decision "
-                             "model on LFM2.5-VL-3B that reads every question in one forward pass, here its Q8_0 GGUF "
-                             "(LiquidAI/d1-3B-GGUF) on llama.cpp. Text and images, up to 32,768 tokens.",
+                             "model on LFM2.5-VL-3B that reads every question in one forward pass, on Liquid AI's own "
+                             "transformers code. Text and images, up to 32,768 tokens.",
               "release_date": "2026-11-30"},
 }
 # The backend that answers to openjev-latest besides its own name
