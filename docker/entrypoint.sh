@@ -49,6 +49,16 @@ elif [[ "${OPENJEV_BACKEND:-vllm}" == jevk5 ]]; then
 else
   MODEL="${OPENJEV_MODEL:-nvidia/diffusiongemma-26B-A4B-it-NVFP4}"
   export OPENJEV_TOKENIZER="${OPENJEV_TOKENIZER:-$MODEL}"
+  # The checkpoint keeps its KV cache in FP8, which Triton attention reads only with native FP8
+  # (compute capability 8.9 and up: Ada, Hopper, Blackwell). On older GPUs, such as the RTX 3090,
+  # vLLM refuses to start with it, so the KV cache is bf16 there. OPENJEV_KV_CACHE_DTYPE sets it.
+  KV_DTYPE="${OPENJEV_KV_CACHE_DTYPE:-}"
+  if [[ -z "$KV_DTYPE" ]] && python -c 'import sys, torch
+n = torch.cuda.device_count()
+sys.exit(0 if n and min(torch.cuda.get_device_capability(i) for i in range(n)) < (8, 9) else 1)' 2>/dev/null; then
+    KV_DTYPE=bfloat16
+    echo "openjev: this GPU has no native FP8, so the KV cache is bf16"
+  fi
   export OPENJEV_CANVAS="${OPENJEV_CANVAS:-64}"
 
   vllm serve "$MODEL" \
@@ -65,6 +75,7 @@ else
     --max-num-seqs "${OPENJEV_MAX_NUM_SEQS:-64}" \
     --max-model-len "${OPENJEV_MAX_MODEL_LEN:-65536}" \
     --gpu-memory-utilization "${OPENJEV_GPU_UTIL:-0.9}" \
+    ${KV_DTYPE:+--kv-cache-dtype "$KV_DTYPE"} \
     ${OPENJEV_VLLM_ARGS:-} &
 fi
 vllm_pid=$!

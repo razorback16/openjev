@@ -53,6 +53,14 @@ OpenJev 1.0 serves two new models: `openjev-1.0` in the `openjev` 1.0.0 image an
 - A container that routes a text model to another container passes `/v1/chat/completions` through
   too, streams included.
 - `docker-compose.yml` is OpenJev 1.0's; `docker-compose.0.7.yml` runs the 0.7 images.
+- DiffusionGemma starts on GPUs without native FP8, such as two RTX 3090s: its checkpoint's FP8
+  KV cache made vLLM's Triton attention refuse them (it needs compute capability 8.9). The image
+  now keeps the KV cache in bf16 there; `OPENJEV_KV_CACHE_DTYPE` sets it. One 24 GB GPU is too
+  small for DiffusionGemma on vLLM 0.34, with FP8 or without: the docs said 24 GB was enough.
+- The README is a short overview: the models, their accuracy (the Jev Decision Index and
+  JevBench public), their speed on one RTX PRO 6000 and on two RTX 3090s, how each model's
+  answers are read, and the APIs. The detail moves to `docs/`: `openjev-1.0.md`,
+  `openjev-0.7.md`, `speed.md`, `api.md` and `settings.md`.
 
 ## 0.7.2 (2026-10-12)
 
