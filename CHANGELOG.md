@@ -24,10 +24,10 @@ OpenJev 1.0 serves two new models: `openjev-1.0` in the `openjev` 1.0.0 image an
   `OPENJEV_BACKEND=d1-3b` (`OPENJEV_D1=d1-3b` in compose). JevBench public: 74.9%.
 - The d1 image compiles the model with `torch.compile`, one layer at a time, and warms up a grid
   of request shapes before `/health` answers, so no request waits for a compile; a shape the
-  warm-up missed is read without compiling (`OPENJEV_D1_NEW_SHAPES`). The `d1-cache` volume keeps
+  warm-up missed is read without compiling (`OPENJEV_D1_COMPILE`). The `d1-cache` volume keeps
   the kernels across restarts. d1 then limits its GPU memory to the warm-up's peak plus 0.25 GiB
   (`OPENJEV_D1_GPU_MEMORY` sets it instead), and in compose starts after OpenJev 1.0 is healthy.
-- `OPENJEV_D1_DEVICE=cuda:0,cuda:1` splits d1-2B over two GPUs, about 2.8 GB on each, at about
+- `OPENJEV_DEVICE=cuda:0,cuda:1` splits d1-2B over two GPUs, about 2.8 GB on each, at about
   the speed of one; the 2x RTX 3090 and 2x RTX 4090 settings use it. On two RTX 3090s, d1-2B reads
   a 100-token state at 104 req/s and a 1k-token state at 25 req/s (32 at a time). d1-3B runs on
   one GPU.

@@ -123,20 +123,17 @@ class Settings:
     # BATCH_TOKENS: the most tokens concurrent requests are read with in one call (and one forward);
     # WORKERS: threads preparing requests (tokenizer, picture processor) while another reads;
     # MAX_TOKENS: the longest request, 0 for the model's own (8,192 for d1-2B, 32,768 for d1-3B);
-    # GPU_MEMORY: a cap in GiB, 0 for the warm-up's peak plus 0.25 GiB; COMPILE=0 runs eagerly.
-    # REPO and REVISION: another copy of the weights (empty: the release at the revision in openjev.d1).
+    # GPU_MEMORY: a cap in GiB, 0 for the warm-up's peak plus 0.25 GiB. COMPILE: warm compiles the
+    # warm-up's shapes and reads any other eagerly; always compiles any other too (the request waits,
+    # and the log names the shape); off runs eagerly. MODEL: other weights on the same code, a repo
+    # or directory, a repo@revision (empty: the release at the revision in openjev.d1). The device
+    # is OPENJEV_DEVICE: one (cuda:1), or two (cuda:0,cuda:1) to split d1-2B over both GPUs.
     d1_batch_tokens: int = field(default_factory=lambda: int(_env("OPENJEV_D1_BATCH_TOKENS", "8192")))
     d1_workers: int = field(default_factory=lambda: int(_env("OPENJEV_D1_WORKERS", "3")))
     d1_max_tokens: int = field(default_factory=lambda: int(_env("OPENJEV_D1_MAX_TOKENS", "0")))
     d1_gpu_memory: float = field(default_factory=lambda: float(_env("OPENJEV_D1_GPU_MEMORY", "0")))
-    d1_compile: bool = field(default_factory=lambda: _env("OPENJEV_D1_COMPILE", "1") != "0")
-    # A request shape the warm-up did not compile: eager reads it uncompiled, compile compiles it (the
-    # request waits, and the log names the shape)
-    d1_new_shapes: str = field(default_factory=lambda: _env("OPENJEV_D1_NEW_SHAPES", "eager"))
-    d1_repo: str = field(default_factory=lambda: _env("OPENJEV_D1_REPO", ""))
-    # DEVICE: the GPU d1 runs on (cuda:1), empty for OPENJEV_DEVICE's
-    d1_device: str = field(default_factory=lambda: _env("OPENJEV_D1_DEVICE", ""))
-    d1_revision: str = field(default_factory=lambda: _env("OPENJEV_D1_REVISION", ""))
+    d1_compile: str = field(default_factory=lambda: _env("OPENJEV_D1_COMPILE", "warm"))
+    d1_model: str = field(default_factory=lambda: _env("OPENJEV_D1_MODEL", ""))
     warmup: bool = field(default_factory=lambda: _env("OPENJEV_WARMUP", "1") != "0")
     # Other System One models served by other OpenJev containers: "name=url,name=url".
     # A request for one of them is passed through unchanged, so one origin serves all.
@@ -154,8 +151,8 @@ class Settings:
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1, got {getattr(self, name)!r} "
                                  f"(OPENJEV_{name.upper()})")
-        if self.d1_new_shapes not in ("eager", "compile"):
-            raise ValueError(f"OPENJEV_D1_NEW_SHAPES is eager or compile, not {self.d1_new_shapes!r}")
+        if self.d1_compile not in ("warm", "always", "off"):
+            raise ValueError(f"OPENJEV_D1_COMPILE is warm, always or off, not {self.d1_compile!r}")
         for name in ("max_queue", "gen_max_queue", "max_images"):
             if getattr(self, name) < 0:
                 raise ValueError(f"{name} must not be negative, got {getattr(self, name)!r} "

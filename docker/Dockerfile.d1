@@ -10,7 +10,7 @@ ARG BASE_IMAGE=razorback16/openjev-base:cu130-torch2.14
 FROM ${BASE_IMAGE}
 
 # transformers: the newest d1-2B's code is checked on (it needs 5.19 or newer); accelerate: d1-2B
-# split over two GPUs (OPENJEV_D1_DEVICE=cuda:0,cuda:1); torchvision: its
+# split over two GPUs (OPENJEV_DEVICE=cuda:0,cuda:1); torchvision: its
 # picture processor
 RUN uv pip install --python /opt/venv/bin/python --no-cache \
         torch==2.14.0 torchvision==0.29.0 transformers==5.22.2 accelerate==1.16.0 pillow

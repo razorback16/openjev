@@ -938,9 +938,19 @@ def test_d1_3b_is_served_under_its_own_name(monkeypatch):
         assert c.app.state.engine.max_tokens == 32768
 
 
-def test_d1_new_shapes_setting_is_checked():
-    with pytest.raises(ValueError, match="OPENJEV_D1_NEW_SHAPES"):
-        Settings(d1_new_shapes="sometimes")
+def test_d1_model_setting(tmp_path):
+    from openjev.d1 import D1Engine, checkpoint
+
+    release = (D1Engine.repo, D1Engine.revision)
+    assert checkpoint("", *release) == release
+    assert checkpoint("me/d1-copy", *release) == ("me/d1-copy", None)
+    assert checkpoint("me/d1-copy@abc123", *release) == ("me/d1-copy", "abc123")
+    assert checkpoint(str(tmp_path), *release) == (str(tmp_path), None)
+
+
+def test_d1_compile_setting_is_checked():
+    with pytest.raises(ValueError, match="OPENJEV_D1_COMPILE"):
+        Settings(d1_compile="sometimes")
 
 
 def test_d1_2b_backend_name(monkeypatch):

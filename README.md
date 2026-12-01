@@ -323,7 +323,7 @@ The settings files in `docker/hardware` set these; the [general settings](#setti
 | `OPENJEV_TENSOR_PARALLEL` | GPUs to split OpenJev 1.0 over (default 1) |
 | `OPENJEV_KV_CACHE_BYTES` | a fixed KV cache per GPU, for GPUs shared with d1. Empty: vLLM sizes it from `OPENJEV_GPU_UTIL` |
 | `OPENJEV_CUSTOM_ALL_REDUCE` | `0` for NCCL in all of tensor parallelism's all-reduces, needed with `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` |
-| `OPENJEV_D1_DEVICE` | where d1 runs: `cuda:1`, or `cuda:0,cuda:1` to split d1-2B over two GPUs ([d1](#d1)) |
+| `OPENJEV_DEVICE` | where d1 runs: `cuda:1`, or `cuda:0,cuda:1` to split d1-2B over two GPUs ([d1](#d1)). OpenJev 1.0 ignores it |
 
 All three models take text and up to 8 images. `steps` above 1, `samples` above 1, `think` and
 `sequential` get a 400. pplx-decider-v1.3's span extraction (locate) is not served.
@@ -345,7 +345,7 @@ OpenJev 1.0 needs. A request that does not fit in the limit gets a 529.
 
 `OPENJEV_D1=d1-3b docker compose up -d` runs d1-3B in place of d1-2B: 3.1B parameters and up to
 32,768 tokens a request. d1-3B runs on one GPU only, and its 9.2 GB do not fit beside OpenJev 1.0
-on 24 GB GPUs. Name one GPU with `OPENJEV_D1_DEVICE` (for example `cuda:1`), or run it on the
+on 24 GB GPUs. Name one GPU with `OPENJEV_DEVICE` (for example `cuda:1`), or run it on the
 RTX PRO 6000.
 
 Measured with JevBench text states and a 1,600 × 1,000 image. Each cell gives the median latency
@@ -370,14 +370,13 @@ neither model ran out of memory, with about 0.8 GB free on each GPU at the peak.
 | Variable | Default | Meaning |
 |---|---|---|
 | `OPENJEV_D1` | `d1-2b` | in `docker-compose.yml`, the d1 the stack runs: `d1-2b` or `d1-3b` |
-| `OPENJEV_D1_DEVICE` | `OPENJEV_DEVICE`, else the first GPU | the device, such as `cuda:1`. Two, such as `cuda:0,cuda:1`, split d1-2B's layers over both GPUs (d1-3B refuses to start) |
+| `OPENJEV_DEVICE` | the first GPU | the device, such as `cuda:1`. Two, such as `cuda:0,cuda:1`, split d1-2B's layers over both GPUs (d1-3B refuses to start) |
 | `OPENJEV_D1_MAX_TOKENS` | the model's: 8192 for d1-2B, 32768 for d1-3B | the longest request, images and questions included. A longer one gets a 400 |
 | `OPENJEV_D1_BATCH_TOKENS` | `8192` | the most tokens of concurrent requests read in one forward pass |
 | `OPENJEV_D1_WORKERS` | `3` | batches prepared at once. Their forward passes take turns on the GPU |
 | `OPENJEV_D1_GPU_MEMORY` | unset | GPU memory limit in GiB, shared by the GPUs it runs on. Unset: the warm-up's peak plus 0.25 GiB on each |
-| `OPENJEV_D1_COMPILE` | `1` | `0` runs without `torch.compile`: a faster start, and on the RTX PRO 6000 50% to 80% of the throughput on text |
-| `OPENJEV_D1_NEW_SHAPES` | `eager` | a shape the warm-up missed: `eager` reads it without compiling; `compile` compiles it and logs the recompile |
-| `OPENJEV_D1_REPO`, `OPENJEV_D1_REVISION` | Liquid AI's checkpoint, pinned | other weights on the same code |
+| `OPENJEV_D1_COMPILE` | `warm` | `warm` compiles the warm-up's shapes and reads any other without compiling. `always` compiles any other shape too: that request waits, and the log names the shape. `off` never compiles: a faster start, and on the RTX PRO 6000 50% to 80% of the throughput on text |
+| `OPENJEV_D1_MODEL` | Liquid AI's checkpoint, pinned | other weights on the same code: a Hugging Face repo, `repo@revision`, or a local directory |
 
 ## How DiffusionGemma reads (0.7)
 
@@ -609,7 +608,7 @@ pip install -e '.[laya]' && OPENJEV_BACKEND=laya python -m openjev
 |---|---|---|
 | `OPENJEV_LAYA_MODEL` | `convaiinnovations/laya-typed-decisions` | Laya weights: a local directory or a Hugging Face id |
 | `OPENJEV_VERDICT_MODEL` | `heman10x/rlcd-modernbert-151m` | Verdict weights: a local directory or a Hugging Face id |
-| `OPENJEV_DEVICE` | unset | `cuda` or `cpu` (for `clm`, the heads). Unset uses CUDA when a GPU is present |
+| `OPENJEV_DEVICE` | unset | `cuda` or `cpu` (for `clm`, the heads; for [d1](#d1), one or two GPUs). Unset uses CUDA when a GPU is present |
 | `OPENJEV_ENCODER_BATCH` | `16` | the most questions in one forward pass. A larger request uses more passes. |
 
 [How the other models differ](#how-the-other-models-differ) covers their limits and billing. Also:

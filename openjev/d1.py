@@ -11,7 +11,7 @@ both models:
   (`state_attention`), so two forwards at once would read each other's masks.
 - Compiled (torch.compile, layer by layer) and warmed up before /health is up: every shape a request can take
   (batch size, questions, pictures, the longest request) is compiled at startup, and a shape it missed is read
-  uncompiled, so no request waits for a compile (OPENJEV_D1_NEW_SHAPES). TORCHINDUCTOR_CACHE_DIR keeps the
+  uncompiled, so no request waits for a compile (OPENJEV_D1_COMPILE). TORCHINDUCTOR_CACHE_DIR keeps the
   kernels across restarts.
 - A fixed GPU memory footprint: the longest request and the biggest batch run in the warm-up, and the
   allocator is then capped at that peak (plus 0.25 GiB, or at OPENJEV_D1_GPU_MEMORY GiB), so it never grows past what
@@ -20,6 +20,7 @@ both models:
 import asyncio
 import collections
 import logging
+import os
 import sys
 import threading
 import time
@@ -36,6 +37,17 @@ class TooLong(Exception):
     def __init__(self, tokens):
         super().__init__(tokens)
         self.tokens = tokens
+
+
+def checkpoint(model, repo, revision):
+    """OPENJEV_D1_MODEL as (repo, revision): empty for the release at its pinned revision; otherwise a
+    local directory, a Hugging Face repo (its newest revision), or repo@revision."""
+    if not model:
+        return repo, revision
+    if os.path.isdir(model):
+        return model, None
+    repo, _, revision = model.partition("@")
+    return repo, revision or None
 
 
 class D1Engine(EncoderEngine):
@@ -72,18 +84,17 @@ class D1Engine(EncoderEngine):
 
         self.torch = torch
         started = time.time()
-        repo = self.s.d1_repo or self.repo
-        revision = self.s.d1_revision or (self.revision if repo == self.repo else None)
+        repo, revision = checkpoint(self.s.d1_model, self.repo, self.revision)
         self.devices = []
-        for name in (self.s.d1_device or self.s.device or "cuda").split(","):
+        for name in (self.s.device or "cuda").split(","):
             device = torch.device(name.strip())
             if device.type == "cuda" and device.index is None:
                 device = torch.device("cuda", torch.cuda.current_device())
             self.devices.append(device)
         self.device = self.devices[0]
         if len(self.devices) > 1 and self.max_tokens > D1Engine.max_tokens:  # d1-3B, or a checkpoint on its code
-            raise ValueError(f"{self.model_name} runs on one device, and OPENJEV_D1_DEVICE names "
-                             f"{len(self.devices)} ({self.s.d1_device}); name one, such as cuda:1")
+            raise ValueError(f"{self.model_name} runs on one device, and OPENJEV_DEVICE names "
+                             f"{len(self.devices)} ({self.s.device}); name one, such as cuda:1")
         self.caps = {}
         if self.s.d1_gpu_memory:
             for device in self.gpus:
@@ -102,7 +113,7 @@ class D1Engine(EncoderEngine):
         engine.token_budget = self.s.d1_batch_tokens  # the most tokens in one forward of a call
         if len(self.gpus) > 1:
             self._plan_every_device()
-        if self.s.d1_compile:
+        if self.s.d1_compile != "off":
             for name in ("recompile_limit", "cache_size_limit"):  # every warm-up shape keeps its graph
                 if hasattr(torch._dynamo.config, name):
                     setattr(torch._dynamo.config, name, 256)
@@ -119,9 +130,9 @@ class D1Engine(EncoderEngine):
                                f"{self.caps[device] / GiB:.2f}" for device in self.gpus)
             print(f"openjev: {self.model_name} ready in {time.time() - started:.0f} s; GPU memory {memory}",
                   flush=True)
-        if self.s.d1_compile:
-            # A shape the warm-up missed: read eagerly (eager), or compiled first, which logs it (compile)
-            if self.s.d1_new_shapes == "eager":
+        if self.s.d1_compile != "off":
+            # A shape the warm-up missed: read eagerly (warm), or compiled first, which logs it (always)
+            if self.s.d1_compile == "warm":
                 torch.compiler.set_stance("eager_on_recompile")
             else:
                 torch._logging.set_logs(recompiles=True)
@@ -136,7 +147,7 @@ class D1Engine(EncoderEngine):
         self.torch.cuda.set_per_process_memory_fraction(self.caps[device] / total, device)
 
     def _device_map(self):
-        """The checkpoint over OPENJEV_D1_DEVICE's devices, its language model's layers split so each holds about
+        """The checkpoint over OPENJEV_DEVICE's devices, its language model's layers split so each holds about
         as many bytes: the first also holds the vision tower, the embeddings and the (tied) head. d1-2B's
         runner reads a model so spread (its attention plans each device's part); d1-3B's moves the model onto
         one device and packs its questions in a tree its layers would not see moved, so it is refused."""
