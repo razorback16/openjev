@@ -10,8 +10,8 @@ It speaks TypeSafe's [Jev](https://typesafe.ai/blog/introducing-system-one-model
 API (`/v1/systemone`), so the Jev SDKs work with it unchanged, and OpenAI's
 [Decisions API](https://developers.openai.com/api/docs/guides/decisions) (`/v1/decisions`).
 
-> **Hosted for free on [Codiv](https://codiv.ai)**, an inference platform for open System One
-> models. Sign up and get 100M input tokens, no card required. `https://api.codiv.ai/v1/systemone`
+> **Free public instance:** [Codiv](https://codiv.ai) is a free, non-commercial, public-benefit
+> instance of OpenJev. There are no paid plans. Endpoint: `https://api.codiv.ai/v1/systemone`
 
 OpenJev is an independent project. It is not affiliated with or endorsed by TypeSafe AI.
 
