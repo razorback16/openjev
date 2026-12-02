@@ -1,12 +1,12 @@
-# OpenJev's vLLM image: Perplexity's pplx-decider-v1.3 (openjev-1.0) and DiffusionGemma
-# (openjev-0.1) on one vLLM. OPENJEV_BACKEND picks the model a container serves: decider (the
+# OpenJev's vLLM image: Perplexity's pplx-decider-v1.3 and DiffusionGemma
+# (diffusiongemma-26b) on one vLLM. OPENJEV_BACKEND picks the model a container serves: decider (the
 # default) or diffusiongemma. Three targets, the same layers with another default model:
 #   docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.14 .
 #   docker build -f docker/Dockerfile -t razorback16/openjev:1.0.0 .
 #   docker build -f docker/Dockerfile --target decider -t razorback16/openjev-decider:1.0.0 .
 #   docker build -f docker/Dockerfile --target diffusiongemma -t razorback16/openjev-diffusiongemma:1.0.0 .
-# docker-compose.yml runs it with d1 (docker/Dockerfile.d1). The other 0.7 models keep their
-# own images (docker/Dockerfile.laya, .verdict, .clm, .jevk5, .clef).
+# docker-compose.yml runs it twice, a container for each model. The other models have their own
+# images (docker/Dockerfile.d1, .laya, .verdict, .clm, .jevk5, .clef).
 #
 # vLLM is the latest release, from its published wheel; it runs on Ampere and newer. Decider
 # runs vLLM inside the API server (openjev/decider_plugin.py); DiffusionGemma runs `vllm serve`
@@ -31,10 +31,15 @@ RUN uv pip install --python /opt/venv/bin/python --no-cache "vllm==${VLLM_VERSIO
 #   per-request buffer in the logprob kernel (512 ids is 2 KiB a request).
 # - Image tokens attend bidirectionally inside their own span, as the checkpoint was trained
 #   to expect (docker/patches/vision_prefix_lm.py).
+# - OPENJEV_PROMPT_LOGPROB_CHUNK sets how many tokens' logits vLLM computes at once for prompt
+#   logprobs (upstream: 1024, which is 1 GiB of fp32 logits over DiffusionGemma's 262,144-token
+#   vocabulary). 256 lets DiffusionGemma fit one 24 GB GPU; the logprobs are the same.
 COPY docker/patches/vision_prefix_lm.py /tmp/
 RUN V=$(python -c "import importlib.util as u; print(u.find_spec('vllm').submodule_search_locations[0])") \
     && grep -q '^MAX_LOGPROB_TOKEN_IDS = 128$' "$V/sampling_params.py" \
     && sed -i 's/^MAX_LOGPROB_TOKEN_IDS = 128$/MAX_LOGPROB_TOKEN_IDS = 512/' "$V/sampling_params.py" \
+    && grep -q '^CHUNK_SIZE = 1024$' "$V/v1/worker/gpu/sample/prompt_logprob.py" \
+    && sed -i 's/^CHUNK_SIZE = 1024$/CHUNK_SIZE = int(__import__("os").environ.get("OPENJEV_PROMPT_LOGPROB_CHUNK", "1024"))/' "$V/v1/worker/gpu/sample/prompt_logprob.py" \
     && python /tmp/vision_prefix_lm.py "$V/model_executor/models/diffusion_gemma.py" \
     && rm /tmp/vision_prefix_lm.py
 

@@ -1,204 +1,43 @@
-# OpenJev 0.7's models
+# Other models: Laya, Verdict, CLM, JevK5 and Clef
 
-DiffusionGemma, Laya, Verdict, CLM, JevK5 and Clef. codiv.ai no longer serves them; they still
-run from their images. The settings every backend shares are in [settings.md](settings.md).
+The models OpenJev served before 1.0, still supported from their images (OpenJev 0.7's).
+[DiffusionGemma](diffusiongemma.md), also from 0.7, is one of OpenJev 1.0's top models, and
+[d1-2B and d1-3B](d1.md) run from OpenJev 1.0's d1 image.
+The settings every backend shares are in [settings.md](settings.md).
+
+In OpenJev 1.0's compose each is a profile of the same name: its own container beside the two
+top models, whose `decider` container passes its requests on. Name the profile and add the
+model's route to `OPENJEV_OTHER_ROUTES`:
 
 ```bash
 git clone https://github.com/razorback16/openjev && cd openjev
-docker compose -f docker-compose.0.7.yml up -d   # DiffusionGemma, Laya and Verdict on 127.0.0.1:8080
+OPENJEV_OTHER_ROUTES=laya-1.0=http://laya:8080,verdict-1.4=http://verdict:8080 \
+  OPENJEV_HARDWARE=rtxpro6000 docker compose --profile laya --profile verdict up -d
 curl localhost:8080/v1/models
 ```
 
-`--profile clm`, `--profile jevk5` and `--profile clef` add the others beside DiffusionGemma
-([CLM](#clm), [JevK5](#jevk5), [Clef](#clef)).
-
-## DiffusionGemma
-
-### How it reads
-
-DiffusionGemma is a discrete diffusion model. It denoises a full canvas of tokens in each
-forward pass, instead of writing left to right. OpenJev uses this to read answers, not write them.
-
-OpenJev builds a canvas in which only the answer slots are masked, one token per question:
-
-```
-canvas in                 one read-only pass         answer out
-  q1: [?]        ──►      P(yes) 0.001        ──►    noul  0.001
-  q2: [?]                 P(A) 0.000                 choice "billing"
-                          P(B) 0.999                 confidence 0.997
-                          P(C) 0.000
-  q3: [?]                 P(0) 0.000                 score 1.00
-                          P(1) 0.996
-                          P(2) 0.004
-```
-
-Each label is one token: `yes`/`no` for a `noul`, `A`/`B`/`C` for a choice, `0`/`1`/`2` for a
-score. The model never writes into these slots. One read-only pass gives the probability
-distribution for each slot, and that distribution **is** the answer. The numbers above are a
-real read of "The invoice looks wrong again. Second time this quarter.": not urgent, billing,
-mildly annoyed.
-
-The read scores only the label tokens, so an answer cannot go off-schema. The confidence comes
-from the model's own distribution, not from a number that the model reports about itself.
-
-If a slot is uncertain (entropy > 0.1), OpenJev reads three more times with fresh noise and
-averages the four results. One uncertain question causes a re-read of all the questions in the
-request. These extra reads add no tokens to `usage`. Set `samples: 1` to get one read only.
-Question ids never go to the model. It sees `q1`, `q2`, `q3`.
-
-The vLLM part is [vllm-project/vllm#57250](https://github.com/vllm-project/vllm/pull/57250),
-merged on 2026-09-22. It adds seeded canvases, read-only steps, step caps and pinned canvas
-positions for DiffusionGemma. `openjev/engine.py` adapts that PR's `structured_server.py`
-example, with async I/O, bounded concurrency and backpressure. The 1.0.0 image runs vLLM 0.34;
-the 0.7.0 image pins upstream main at `a3e0243b`. [CHANGELOG.md](../CHANGELOG.md) lists the
-DiffusionGemma fixes in each.
-
-### Backends
-
-DiffusionGemma has two backends that serve the same API. Select one by hardware:
-
-| | vLLM (default) | MLX |
+| Profile | Route | GPU memory |
 |---|---|---|
-| Hardware | NVIDIA GPU with more than 24 GB, or two 24 GB GPUs | Apple silicon, about 16 GB free (more in service, see [Apple silicon](#apple-silicon)) |
-| Setup | Docker image | `pip install -e '.[mlx]'` |
-| Reads | up to 64 in flight | one at a time |
-| `images`, `steps` > 1, `think` | yes | yes |
-| Text generation | yes | yes, streaming included |
+| `d1` | `d1-2b=http://d1:8080` (or `d1-3b=`, with `OPENJEV_D1=d1-3b`) | 5.4 GB (9.2 GB) |
+| `laya` | `laya-1.0=http://laya:8080` | 2.5 GB |
+| `verdict` | `verdict-1.4=http://verdict:8080` | 1.2 GB |
+| `clm` | `clm-v0.1=http://clm:8080` | about 12 GB, `OPENJEV_CLM_GPU_UTIL` (default 0.12) |
+| `jevk5` | `jevk5-0.3=http://jevk5:8080` | about 12 GB, `OPENJEV_JEVK5_GPU_UTIL` (default 0.12) |
+| `clef` | `clef-flash-1.0=http://clef:8080` (or `clef-1.0=`, with `OPENJEV_CLEF_BACKEND=clef`) | Blackwell, `OPENJEV_CLEF_GPU_UTIL` (default 0.15) |
 
-### NVIDIA GPU
+On an RTX PRO 6000 the top models leave about 14 GB. On 24 GB GPUs they leave none, so run these
+on their own there: each image serves `:8080` itself (the `docker run` lines below).
 
-You need an NVIDIA GPU with more than 24 GB of memory, or two 24 GB GPUs, for the NVFP4
-checkpoint. It runs on one RTX PRO 6000 Blackwell (sm_120) and, from 1.0.0, on two RTX 3090
-(Ampere, sm_86):
-
-```bash
-docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 \
-  -e OPENJEV_VLLM_ARGS="--tensor-parallel-size 2" \
-  -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.0
-```
-
-The weights take about 18 GB, and vLLM 0.34 computes prompt logprobs, which OpenJev reads, in
-chunks of 1 GiB of logits. On one 24 GB GPU no setting of `OPENJEV_GPU_UTIL` leaves room for both
-that chunk and a KV cache: measured on an RTX 3090, 90% leaves no KV cache and 95% or more runs
-out of memory in the warm-up.
-
-The checkpoint keeps its KV cache in FP8, and the Triton attention backend reads FP8 only on GPUs
-with native FP8: compute capability 8.9 and up (Ada, Hopper, Blackwell). On older GPUs, such as
-the RTX 3090 or the A100, vLLM refuses to start with it ("FP8 KV cache is not supported by the
-Triton attention backend"), so from 1.0.0 the image keeps the KV cache in bf16 there.
-`OPENJEV_KV_CACHE_DTYPE` sets it.
-
-The image [`razorback16/openjev-diffusiongemma`](https://hub.docker.com/r/razorback16/openjev-diffusiongemma)
-runs vLLM and the API server in one container, on CUDA 13, with the two changes to vLLM in
-[Caveats](#caveats). Its 1.0.0 tag is OpenJev 1.0's image on vLLM 0.34 (the same as
-`razorback16/openjev:1.0.0` with `OPENJEV_BACKEND=diffusiongemma`). Its 0.7.0 tag, also
-`razorback16/openjev:0.7.0`, has the October 2026 vLLM commit that OpenJev 0.7 shipped.
-
-The quick start above runs it with compose. Alone:
+To build these images, build the torch 2.13 base first. They share its CUDA, Python and PyTorch
+layers (about 8.7 GB on disk):
 
 ```bash
-docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 \
-  -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.0
-```
-
-The first start downloads the weights (about 18 GB) into `~/.cache/huggingface`, and compiles
-FlashInfer's NVFP4 MoE kernels for your GPU (several minutes; mount `/root/.cache/flashinfer` to
-keep them). To build the images yourself, build the shared base first:
-
-```bash
-docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.14 .
-docker build -f docker/Dockerfile --target diffusiongemma -t razorback16/openjev-diffusiongemma:1.0.0 .
-# the other 0.7 images, each with its own Dockerfile in docker/, start from the torch 2.13 base
 docker build -f docker/Dockerfile.base --build-arg TORCH_VERSION=2.13.0 -t razorback16/openjev-base:cu130-torch2.13 .
-docker compose -f docker-compose.0.7.yml build
+docker compose --profile laya --profile verdict --profile clm --profile jevk5 --profile clef build
 ```
 
-The 0.7 images share the base's CUDA, Python and PyTorch layers (about 8.7 GB on disk), so a
-server that runs DiffusionGemma 0.7, Laya and Verdict stores about 21 GB in total. vLLM listens
-only inside the container. Set `OPENJEV_UPSTREAM` to use a vLLM server that you already run.
-
-Without Docker:
-
-```bash
-pip install vllm==0.34.0
-V=$(python -c "import importlib.util as u; print(u.find_spec('vllm').submodule_search_locations[0])")
-# a choice of more than 128 options needs a larger cap, as in the image
-sed -i 's/^MAX_LOGPROB_TOKEN_IDS = 128$/MAX_LOGPROB_TOKEN_IDS = 512/' $V/sampling_params.py
-# bidirectional attention inside each image, as in the image
-python path/to/openjev/docker/patches/vision_prefix_lm.py $V/model_executor/models/diffusion_gemma.py
-vllm serve nvidia/diffusiongemma-26B-A4B-it-NVFP4 --served-model-name dgemma \
-  --diffusion-config '{"canvas_length": 64}' --max-logprobs 32 --enable-prefix-caching \
-  --async-scheduling --attention-backend TRITON_ATTN \
-  --limit-mm-per-prompt '{"image": 8, "video": 0}' \
-  --enable-auto-tool-choice --tool-call-parser gemma4 --reasoning-parser gemma4 \
-  --override-generation-config '{"max_new_tokens": null}'
-pip install -e path/to/openjev && python -m openjev
-```
-
-### Performance
-
-A read prefills the whole prompt, so the state length is the main cost. Measured with
-[`scripts/bench.py`](../scripts/bench.py) on OpenJev 0.6.0 and an RTX PRO 6000 Blackwell, in codiv's
-production setup: this image's defaults plus
-`OPENJEV_VLLM_ARGS="--kv-cache-memory-bytes 45097156608"`, a fixed 42 GiB KV cache. Each request asks the three questions of the
-[example](../README.md#try-it) with automatic re-reads on, and its state starts with a random nonce,
-so no request reuses another's prefill: every read is a full prefill, the worst case. A request is
-billed its state plus about 150 tokens. codiv.ai's light production traffic (about 2 req/s) ran at
-the same time.
-
-| State tokens | 1 at a time, p50 | req/s at 16 / 32 / 64 at a time | 64 at a time, p50 / p95 |
-|---:|---:|---:|---:|
-| 49 | 30 ms | 81 / 109 / 130 | 331 / 669 ms |
-| 2,047 | 83 ms | 17.7 / 18.5 / 18.6 | 2.9 / 5.4 s |
-| 8,191 | 307 ms | 3.7 / 3.8 / 3.8 | 15 / 23 s |
-| 32,767 | 1.7 s | 0.6 / 0.6 / 0.6 | 62 / 102 s |
-| 63,999 | 4.8 s | 0.2 / 0.2 / 0.2 | 73 / 126 s |
-
-- Up to about 2K tokens, more concurrency buys throughput. Past that the GPU is busy prefilling
-  (about 40K prompt tokens/s at 2K tokens, 31K at 8K, 13K at 64K) and more concurrency only
-  queues.
-- A read that waits more than 120 s for vLLM returns `503` with `retry-after`. With 64K-token
-  states that was 4 of 32 requests at 32 at a time, and 37 of 64 at 64 at a time.
-- To reproduce: `python scripts/bench.py --url http://127.0.0.1:8080`. Its docstring lists the
-  options and the method.
-
-### Apple silicon
-
-A Mac needs no vLLM and no Docker. `OPENJEV_BACKEND=mlx` runs DiffusionGemma inside the OpenJev
-process through [MLX](https://github.com/ml-explore/mlx) and
-[mlx-vlm](https://github.com/Blaizzy/mlx-vlm). The 4-bit weights need about 16 GB of memory
-to load, and more in service (see Memory below).
-
-```bash
-pip install -e '.[mlx]'
-OPENJEV_BACKEND=mlx python -m openjev     # 127.0.0.1:8080
-```
-
-This backend uses the same prompts, canvases and seeds as vLLM. It supports `images`,
-`samples`, `sequential`, `steps`, `think` and the automatic re-reads, and it bills the same.
-Each step after the first reuses one prefill of the prompt. More steps cost GPU time, not
-prompt tokens. The re-reads and `samples` of one request share one vision pass.
-
-Reads run one at a time, so this backend is for local use, not for serving. A 3-question request
-takes about 0.2–0.4 s on an M3 Ultra and about 0.39 s on an M4 Max, both with the 4-bit weights.
-16 concurrent requests finish at about 4 req/s.
-
-Requests are limited to 32,768 tokens by default, half the 65,536 that vLLM serves. Set
-`OPENJEV_MLX_MAX_PROMPT=65536` for the full window, if the Mac has the memory for it: a longer
-prompt needs more KV cache and a larger prefill, and we have not measured that.
-
-**Memory.** Loading the 4-bit weights costs about 16 GB. In service, MLX keeps freed GPU buffers in
-a pool that grows to the peak working set. On an M4 Pro with 48 GB, one workload grew from
-16.6 GB to 36.2 GB. With `OPENJEV_MLX_CACHE_LIMIT_GB=4` it stayed at 23.5 GB, with the same
-answers and speed. The limit is off by default, because with the 8-bit or bf16 weights one read
-can need more than 4 GB. If you set it, use a value above your working set.
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `OPENJEV_MLX_MODEL` | `mlx-community/diffusiongemma-26B-A4B-it-4bit` | MLX weights: a local directory or a Hugging Face id. Also gives the tokenizer. `8bit` and `bf16` builds are also available. |
-| `OPENJEV_MLX_MAX_PROMPT` | `32768` | longest request, in tokens, before a 400 (half the vLLM window) |
-| `OPENJEV_MLX_CACHE_LIMIT_GB` | unset | limit on the MLX buffer pool, in GB. Unset keeps the MLX default. `0` disables the pool. |
-| `OPENJEV_MLX_PROMPT_CACHE` | `12` | cached prefills, in entries. `0` keeps none |
+OpenJev 0.7's DiffusionGemma image, `razorback16/openjev-diffusiongemma:0.7.0`, is still built by
+`docker/Dockerfile.diffusiongemma`; OpenJev 1.0's image serves DiffusionGemma on vLLM 0.34.
 
 ## Laya and Verdict
 
@@ -291,10 +130,8 @@ docker run -d --gpus all --ipc host -p 127.0.0.1:8083:8080 \
   -v ~/.cache/huggingface:/root/.cache/huggingface openjev-clm
 ```
 
-Next to DiffusionGemma, run `docker compose -f docker-compose.0.7.yml --profile clm up -d` and add
-`clm-v0.1=http://clm:8080` to `OPENJEV_MODEL_ROUTES`. CLM runs its own vLLM, so lower the
-`openjev` service's `OPENJEV_GPU_UTIL` to leave it room; `OPENJEV_CLM_GPU_UTIL` (default 0.12) is its
-share of the GPU.
+In compose: `--profile clm` and the route `clm-v0.1=http://clm:8080`. CLM runs its own vLLM;
+`OPENJEV_CLM_GPU_UTIL` (default 0.12) is its share of the GPU.
 
 The default weights are [Qwen/Qwen3-8B-FP8](https://huggingface.co/Qwen/Qwen3-8B-FP8). On an
 RTX 3090 (Ampere, no FP8 compute) vLLM runs them as weight-only FP8 through Marlin. On 581
@@ -351,8 +188,7 @@ docker run -d --gpus all --ipc host -p 127.0.0.1:8084:8080 \
   -v ~/.cache/huggingface:/root/.cache/huggingface openjev-jevk5
 ```
 
-Next to DiffusionGemma, run `docker compose -f docker-compose.0.7.yml --profile jevk5 up -d` and add
-`jevk5-0.3=http://jevk5:8080` to `OPENJEV_MODEL_ROUTES`, as for CLM. `OPENJEV_JEVK5_GPU_UTIL`
+In compose: `--profile jevk5` and the route `jevk5-0.3=http://jevk5:8080`. `OPENJEV_JEVK5_GPU_UTIL`
 (default 0.12) is its share of the GPU.
 
 On JevBench's 231 public items, OpenJev and JevK5's own published v0.3 run gave the same input
@@ -424,9 +260,8 @@ docker run -d --gpus all --ipc host -p 127.0.0.1:8085:8080 \
   -v ~/.cache/huggingface:/root/.cache/huggingface openjev-clef
 ```
 
-Next to DiffusionGemma, run `docker compose -f docker-compose.0.7.yml --profile clef up -d` and add
-`clef-flash-1.0=http://clef:8080` to `OPENJEV_MODEL_ROUTES`. `OPENJEV_CLEF_GPU_UTIL` (default 0.15)
-is its share of the GPU; `OPENJEV_CLEF_BACKEND=clef` serves the 27B instead.
+In compose: `--profile clef` and the route `clef-flash-1.0=http://clef:8080`. `OPENJEV_CLEF_GPU_UTIL`
+(default 0.15) is its share of the GPU; `OPENJEV_CLEF_BACKEND=clef` serves the 27B instead.
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -450,12 +285,5 @@ Laya, Verdict, CLM and JevK5 take text only: `images`, `steps` above 1, `samples
 
 ## Caveats
 
-- The vLLM image (vLLM 0.34, and DiffusionGemma's 0.7.0 image at an October 2026 commit) makes
-  two changes to vLLM for DiffusionGemma. A build fails if either change no longer applies.
-  - It raises the limit of exact label ids per request from 128 to 512, for choices of up to
-    255 options.
-  - `docker/patches/vision_prefix_lm.py` gives image tokens bidirectional attention, as the
-    checkpoint config asks. Upstream vLLM does this for Gemma4 but not yet for DiffusionGemma.
-- The `clm` and `jevk5` images still pin 0.5's vLLM commit (`1b3b88ec`), with neither change.
-- Answer quality is the quality of DiffusionGemma 26B-A4B in this mode. Evaluate it on your own
-  tasks before you rely on it.
+- The `clm` and `jevk5` images pin 0.5's vLLM commit (`1b3b88ec`), without the vLLM changes
+  DiffusionGemma's image makes ([DiffusionGemma caveats](diffusiongemma.md#caveats)).

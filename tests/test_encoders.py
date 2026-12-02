@@ -179,6 +179,7 @@ def test_chat_is_forwarded_to_the_container_serving_diffusiongemma(monkeypatch):
         c.app.state.routes = httpx.AsyncClient(transport=httpx.MockTransport(handler))
         models = {m["name"]: m for m in c.get("/v1/models", headers={"x-origin-secret": "s"}).json()["models"]}
         assert "DiffusionGemma" in models["diffusiongemma-26b"]["description"]
+        assert "openjev-0.1" not in models  # routed, so old clients still reach it, but not listed
         body = {"model": "diffusiongemma-26b", "messages": [{"role": "user", "content": "hi"}], "stream": True}
         r = c.post("/v1/chat/completions", json=body, headers={"x-origin-secret": "s"})
         assert r.status_code == 200 and r.text.endswith("data: [DONE]\n\n")
@@ -286,7 +287,11 @@ def clm_engine(monkeypatch, tmp_path):
     pytest.importorskip("clm")
     from clm.heads import make_head
 
-    head = make_head(width=32, depth=2, proj=8, hidden=CLM_DIM)
+    # a fixed head: random weights from whatever state torch's generator is left in by the imports
+    # before it made "furious" and P(true) fall short of 0.9 on some runs
+    with torch.random.fork_rng():
+        torch.manual_seed(0)
+        head = make_head(width=32, depth=2, proj=8, hidden=CLM_DIM)
     path = tmp_path / "head.pt"
     torch.save({"state_head": head.state_dict(), "action_head": head.state_dict(), "logit_scale": math.log(100.0),
                 "cfg": {"width": 32, "depth": 2, "projection_dim": 8, "hidden_size": CLM_DIM}}, path)
@@ -677,10 +682,10 @@ def decider_client(monkeypatch, request):
 
 
 def test_decider_reads_each_question_on_its_own(decider_client):
-    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-1.0"))
+    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="pplx-decider-v1.3"))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["model"] == "openjev-1.0"
+    assert body["model"] == "pplx-decider-v1.3"
     assert body["usage"] == {"input_tokens": 13 + 13 + 12, "output_tokens": 0}
     a = body["answers"]
     assert a["team"]["probabilities"] == {"outage": pytest.approx(0.3), "billing": pytest.approx(0.6),
@@ -697,7 +702,7 @@ def test_decider_reads_each_question_on_its_own(decider_client):
 
 @pytest.mark.parametrize("decider_client", ["isolated"], indirect=True)
 def test_decider_isolated_reads_the_state_once(decider_client):
-    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-1.0"))
+    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="pplx-decider-v1.3"))
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["usage"] == {"input_tokens": 4 + 3 * 3, "output_tokens": 0}
@@ -739,20 +744,27 @@ def test_isolated_layout():
 def test_decider_answers_to_openjev_latest(decider_client):
     r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-latest"))
     assert r.status_code == 200, r.text
-    assert r.json()["model"] == "openjev-1.0"
+    assert r.json()["model"] == "pplx-decider-v1.3"
     names = [m["name"] for m in decider_client.get("/v1/models").json()["models"]]
-    assert names[:2] == ["openjev-latest", "openjev-1.0"]
+    assert names[:2] == ["openjev-latest", "pplx-decider-v1.3"]
+
+
+def test_decider_answers_to_its_old_name_without_listing_it(decider_client):
+    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-1.0"))
+    assert r.status_code == 200, r.text
+    assert r.json()["model"] == "pplx-decider-v1.3"
+    assert "openjev-1.0" not in [m["name"] for m in decider_client.get("/v1/models").json()["models"]]
 
 
 def test_decider_question_over_the_context_is_a_400(decider_client):
     q = {"c": {"type": "choice", "instructions": "Which?", "criteria": {f"o{i}": "x" for i in range(95)}}}
-    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-1.0", questions=q))
+    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="pplx-decider-v1.3", questions=q))
     assert r.status_code == 400
     assert "needs 105 tokens" in json.dumps(r.json())
 
 
 def test_decider_refuses_steps(decider_client):
-    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-1.0", steps=4))
+    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="pplx-decider-v1.3", steps=4))
     assert r.status_code == 400
 
 

@@ -2,6 +2,7 @@
 import asyncio
 import json as _json
 import math
+import socket
 
 import httpx
 import pytest
@@ -261,7 +262,11 @@ def test_oversize_image_is_refused_before_decoding(client):
 def test_request_body_is_capped(tok):
     """Neither uvicorn nor FastAPI bounds a body; a giant one is a 413 now, and
     a small one still goes through (to a 503 here: no vLLM is listening)."""
-    with TestClient(create_app(Settings(max_body_bytes=512), tokenizer=tok)) as c:
+    # a port bound but not listening refuses connections, whatever else runs on this machine
+    closed = socket.socket()
+    closed.bind(("127.0.0.1", 0))
+    upstream = f"http://127.0.0.1:{closed.getsockname()[1]}"
+    with closed, TestClient(create_app(Settings(max_body_bytes=512, upstream=upstream), tokenizer=tok)) as c:
         r = c.post("/v1/systemone", json=EXAMPLE)  # the quickstart body is over 512 bytes
         assert r.status_code == 413 and "512" in r.json()["detail"]["message"]
         assert r.headers["x-request-id"].startswith("req_")
@@ -562,7 +567,7 @@ def test_decision_decodes_with_openai_sdk(client):
     r = client.post("/v1/decisions", json=DECISION)
     assert r.status_code == 200, r.text
     body = decision.Decision.model_validate_json(r.content)
-    assert body.model == "openjev-0.1"
+    assert body.model == "diffusiongemma-26b"
     department, frustration, urgent = body.answers
     assert (department.type, department.name, department.choice) == ("choice", "department", "billing")
     assert [p.value for p in department.probabilities] == ["billing", "technical", "sales"]

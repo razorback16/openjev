@@ -234,12 +234,17 @@ class MlxGenerator(Generator):
         # a little slack so the runtime thread is not blocked on a slow reader, but
         # also cannot run arbitrarily far ahead of a client that stopped reading
         queue = asyncio.Queue(maxsize=64)
-        cancel = False
+        cancel = ended = False
 
         def end():
-            """Queue the end marker, making room if the buffer is full. A dropped
+            """Queue the end marker once, making room if the buffer is full. A dropped
             marker leaves the drain waiting on a queue nothing else will ever
-            fill: the request hung and the slot was never given back."""
+            fill: the request hung and the slot was never given back. A second one
+            would only push out text queued before the first."""
+            nonlocal ended
+            if ended:
+                return
+            ended = True
             while True:
                 try:
                     queue.put_nowait(END)
@@ -256,6 +261,10 @@ class MlxGenerator(Generator):
             runtime, and rather than drop reply text a live client would never
             know it lost."""
             nonlocal cancel
+            if cancel:
+                # chunks the runtime emitted before it saw the cancel: the reply ends
+                # at the end marker, so they have nowhere to go
+                return
             try:
                 queue.put_nowait(text)
             except asyncio.QueueFull:
@@ -310,11 +319,15 @@ class MlxGenerator(Generator):
             """Generate, then mark the end of the stream. The sentinel is what the
             drain below stops on: a finished task does NOT mean the queue holds
             everything, because the last chunks may still be in flight on a
-            call_soon_threadsafe that has not run yet."""
+            call_soon_threadsafe that has not run yet. So the sentinel is queued
+            from the loop's ready queue too, behind them: the runtime scheduled every
+            chunk before its result was set. Queued here directly, it can overtake
+            them when the runtime finishes before asyncio attaches to its future;
+            the await then does not yield, and the chunks are still waiting."""
             try:
                 return await self.generate(prompt, upstream, emit)
             finally:
-                end()
+                loop.call_soon(end)
 
         async def body():
             nonlocal cancel

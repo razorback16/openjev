@@ -1,7 +1,8 @@
 """Data-free quantizations of pplx-decider-v1.3 for the 3090s (compressed-tensors, for vLLM).
 MLPs of all 64 layers and the 16 full-attention layers' projections; the Gated DeltaNet blocks,
 the vision tower, the embeddings and the readout stay bf16 (amd/Qwen3.8-27B-w8a8's selection).
-usage: quant.py CHECKPOINT OUT SCHEME   (SCHEME: W8A8 or W4A16)"""
+GDN=1 quantizes the Gated DeltaNet projections too (all but b and a), with the same scheme.
+usage: quant.py CHECKPOINT OUT SCHEME   (SCHEME: W8A8, W4A16, FP8_DYNAMIC, NVFP4A16, ...)"""
 import json, shutil, sys
 from pathlib import Path
 import torch
@@ -11,7 +12,8 @@ from llmcompressor.modifiers.quantization import QuantizationModifier
 
 ckpt, out, scheme = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 model = Qwen3_5Model.from_pretrained(str(ckpt), dtype=torch.bfloat16, device_map=__import__("os").environ.get("DEVICE", "cuda"))
-ignore = ["re:.*visual.*", "re:.*linear_attn.*", "re:.*embed_tokens.*"] + __import__("os").environ.get("EXTRA_IGNORE", "").split(",") * bool(__import__("os").environ.get("EXTRA_IGNORE"))
+gdn = ["re:.*linear_attn.in_proj_b$", "re:.*linear_attn.in_proj_a$"] if __import__("os").environ.get("GDN") == "1" else ["re:.*linear_attn.*"]
+ignore = ["re:.*visual.*", "re:.*embed_tokens.*"] + gdn + __import__("os").environ.get("EXTRA_IGNORE", "").split(",") * bool(__import__("os").environ.get("EXTRA_IGNORE"))
 oneshot(model=model, recipe=QuantizationModifier(targets="Linear", scheme=scheme, ignore=ignore))
 model.save_pretrained(str(out), save_compressed=True)
 # everything else of the release: tokenizer, processor, protocol, readout, source, license

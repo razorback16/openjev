@@ -32,7 +32,7 @@ from . import __version__
 from starlette.background import BackgroundTask
 
 from .chat import MODEL_NAMES as CHAT_MODELS, Generator, MlxGenerator, add_chat_routes, oai_error
-from .config import ENCODER_MODELS, MODELS, Settings, served_models
+from .config import ENCODER_MODELS, MODELS, OLD_NAMES, Settings, served_models
 from .decisions import DecisionRequest, oai_error_body, param_of, to_decision, to_systemone
 from .engine import Engine, Overloaded, SchemaError, Upstream, model_ns
 
@@ -167,7 +167,7 @@ def create_app(settings=None, tokenizer=None):
     model_version, model_names, own_models = served_models(settings.backend)
     known = {m["name"]: m for m in [*MODELS, *ENCODER_MODELS.values()]}
     models_list = own_models + [known.get(name, {"name": name, "description": "", "release_date": ""})
-                                for name in settings.model_routes if name not in model_names]
+                                for name in settings.model_routes if name not in model_names and name not in OLD_NAMES]
 
     @asynccontextmanager
     async def lifespan(app):

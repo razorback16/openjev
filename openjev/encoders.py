@@ -592,7 +592,7 @@ class DeciderEngine(ClefEngine):
     The prompts are the checkpoint's own protocol.py; the readout's logits, over the question's
     options only, go through the checkpoint's calibrated temperature."""
 
-    model_name = "openjev-1.0"
+    model_name = "pplx-decider-v1.3"
     checkpoint = "perplexity-ai/pplx-decider-v1.3"
 
     async def start(self):

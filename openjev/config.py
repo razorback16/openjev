@@ -169,18 +169,21 @@ def parse_routes(text):
     return routes
 
 
-MODEL_VERSION = "openjev-0.1"
-# openjev-0.1 is the wire name of this model, not the package version (see __init__.py).
-MODEL_ALIASES = {"openjev-latest", MODEL_VERSION}
-GEN_MODEL = "diffusiongemma-26b"
+# DiffusionGemma's name, for its reads and its text generation alike
+GEN_MODEL = MODEL_VERSION = "diffusiongemma-26b"
+# Names a model went by before OpenJev 1.0. Requests may still use them; /v1/models lists the model
+# under its own name only.
+OLD_NAMES = {"openjev-0.1": MODEL_VERSION, "openjev-1.0": "pplx-decider-v1.3"}
+MODEL_ALIASES = {"openjev-latest", MODEL_VERSION, "openjev-0.1"}
 # accepted so TypeSafe's SDKs work unchanged (their default is jev-latest)
 SDK_ALIASES = {"jev-latest", "jev-preview"}
 MODELS = [
-    {"name": "openjev-latest", "description": "Alias for the newest OpenJev release. Currently openjev-0.1.",
+    {"name": "openjev-latest", "description": f"This server's default model. Currently {MODEL_VERSION}.",
      "release_date": "2026-09-18"},
-    {"name": "openjev-0.1", "description": "OpenJev 0.1: DiffusionGemma 26B-A4B (NVFP4) on vLLM's structured reads.",
-     "release_date": "2026-09-18"},
-    {"name": GEN_MODEL, "description": "DiffusionGemma 26B-A4B (NVFP4) text generation at POST /v1/chat/completions.",
+    {"name": MODEL_VERSION, "description": "DiffusionGemma 26B-A4B by NVIDIA / Google (huggingface.co/nvidia/"
+                                           "diffusiongemma-26B-A4B-it-NVFP4, Apache-2.0), NVFP4: typed reads through "
+                                           "vLLM's structured reads, and text generation at POST /v1/chat/completions. "
+                                           "Text and images, 65,536 tokens.",
      "release_date": "2026-09-18"},
 ]
 
@@ -218,8 +221,8 @@ ENCODER_MODELS = {
                                   "on Qwen3.5-9B. Here alpha-x-ai's NVFP4/FP8 quantization "
                                   "(alpha-x-ai/clef-flash-NVFP4) on vLLM. Text and images, 16,384 tokens.",
                    "release_date": "2026-10-06"},
-    "decider": {"name": "openjev-1.0",
-                "description": "OpenJev 1.0: Perplexity's pplx-decider-v1.3 (huggingface.co/perplexity-ai/"
+    "decider": {"name": "pplx-decider-v1.3",
+                "description": "pplx-decider-v1.3 by Perplexity (huggingface.co/perplexity-ai/"
                                "pplx-decider-v1.3, Apache-2.0), Qwen3.8-27B with noncausal full attention and an "
                                "answer-code readout, on vLLM. The state is read once for all of a request's questions "
                                "(Perplexity's isolated layout). Text and images, 32,768 tokens.",
@@ -235,18 +238,22 @@ ENCODER_MODELS = {
                              "transformers code. Text and images, up to 32,768 tokens.",
               "release_date": "2026-11-30"},
 }
-# The backend that answers to openjev-latest besides its own name
+# The backend that answers to openjev-latest besides its own name, when it runs
 LATEST_BACKEND = "decider"
+
+
+def old_names(name):
+    return {old for old, new in OLD_NAMES.items() if new == name}
 
 
 def served_models(backend):
     """(the model version a response names, the names a request may use, the /v1/models list)."""
     if backend == LATEST_BACKEND:
         m = ENCODER_MODELS[backend]
-        latest = {"name": "openjev-latest", "description": f"Alias for the newest OpenJev release. Currently {m['name']}.",
+        latest = {"name": "openjev-latest", "description": f"This server's default model. Currently {m['name']}.",
                   "release_date": m["release_date"]}
-        return m["name"], {m["name"], "openjev-latest"} | SDK_ALIASES, [latest, m]
+        return m["name"], {m["name"], "openjev-latest"} | old_names(m["name"]) | SDK_ALIASES, [latest, m]
     if backend in ENCODER_MODELS:
         m = ENCODER_MODELS[backend]
-        return m["name"], {m["name"]} | SDK_ALIASES, [m]
+        return m["name"], {m["name"]} | old_names(m["name"]) | SDK_ALIASES, [m]
     return MODEL_VERSION, MODEL_ALIASES | SDK_ALIASES, MODELS

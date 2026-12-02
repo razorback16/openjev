@@ -9,8 +9,11 @@
 | `POST /v1/chat/completions` | OpenAI-style text generation with model `diffusiongemma-26b`, on a server that runs DiffusionGemma ([below](#text-generation)) |
 | `GET /v1/models` | the models the server runs, routed ones included (`OPENJEV_MODEL_ROUTES`) |
 
-`openjev-latest`, `jev-latest` and `jev-preview` name `openjev-1.0`, so the TypeSafe SDKs' defaults
-work. On a server that runs one other model alone, they name that model.
+`openjev-latest`, `jev-latest` and `jev-preview` name the server's default model,
+`pplx-decider-v1.3`, so the TypeSafe SDKs' defaults work. On a server that runs one other model
+alone, they name that model. The names models had before 1.0, `openjev-1.0` (pplx-decider-v1.3)
+and `openjev-0.1` (DiffusionGemma), still work; `/v1/models` lists only the models' own names, and
+responses carry them.
 
 ## Questions and answers
 
@@ -52,7 +55,7 @@ Errors use the same shapes as Jev, checked against the live API:
 
 - Model names are OpenJev's own. `jev-latest` and `jev-preview` are aliases. A pinned Jev
   version such as `jev-1.13.0` gets `400` `Unknown model`.
-- OpenJev 1.0 reads all of a request's questions at once. DiffusionGemma (0.7) reads them in
+- pplx-decider-v1.3 and d1 read all of a request's questions at once. DiffusionGemma reads them in
   chunks of about 12 per read, which run in parallel.
 
 ## Extensions

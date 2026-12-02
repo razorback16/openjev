@@ -2,12 +2,15 @@
 
 ## 1.0.0 (2026-11-30)
 
-OpenJev 1.0 serves two new models: `openjev-1.0` in the `openjev` 1.0.0 image and `d1-2b` in
-`openjev-d1` 1.0.0. The `openjev` image runs DiffusionGemma too, so a 0.7 setup moves up with
-`OPENJEV_BACKEND=diffusiongemma`. OpenJev 0.7's other models keep their 0.7 images, unchanged
-(`docker-compose.0.7.yml`).
+OpenJev 1.0's two top models are Perplexity's pplx-decider-v1.3, new, and DiffusionGemma, both in
+the `openjev` 1.0.0 image; Liquid AI's d1-2B is new in `openjev-d1` 1.0.0. A 0.7 setup moves up
+with `OPENJEV_BACKEND=diffusiongemma`. OpenJev 0.7's other models keep their 0.7 images, unchanged,
+as compose profiles beside the top two.
 
-- `openjev-1.0` (`openjev-latest`): Perplexity's
+- Models go by their own names: `pplx-decider-v1.3` and `diffusiongemma-26b` (for reads too,
+  not only text generation). `openjev-latest` is the server's default model. The old names,
+  `openjev-1.0` and `openjev-0.1`, still work but are not listed in `/v1/models`.
+- `pplx-decider-v1.3` (`openjev-latest`): Perplexity's
   [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) (27B) on vLLM 0.34,
   as vLLM's own `D3ForSequenceClassification`. Prompts come from the checkpoint's own protocol
   code, and the readout goes through its calibrated temperature. Up to 32,768 tokens per
@@ -28,12 +31,24 @@ OpenJev 1.0 serves two new models: `openjev-1.0` in the `openjev` 1.0.0 image an
   the kernels across restarts. d1 then limits its GPU memory to the warm-up's peak plus 0.25 GiB
   (`OPENJEV_D1_GPU_MEMORY` sets it instead), and in compose starts after OpenJev 1.0 is healthy.
 - `OPENJEV_DEVICE=cuda:0,cuda:1` splits d1-2B over two GPUs, about 2.8 GB on each, at about
-  the speed of one; the 2x RTX 3090 and 2x RTX 4090 settings use it. On two RTX 3090s, d1-2B reads
+  the speed of one. On two RTX 3090s, d1-2B reads
   a 100-token state at 104 req/s and a 1k-token state at 25 req/s (32 at a time). d1-3B runs on
   one GPU.
-- Settings for 2x RTX 3090, 2x RTX 4090 and 1x RTX PRO 6000 (`docker/hardware`), with W8A8 and
-  FP8 quantizations made by `scripts/decider`. Measured agreement with Perplexity's runtime:
-  98.2% to 98.6% of top answers in isolated mode, 99.3% in separate mode.
+- One `docker-compose.yml`: pplx-decider-v1.3 and DiffusionGemma, each in its own container, with
+  the decider container serving `:8080` and passing DiffusionGemma's requests (`/v1/chat/completions`
+  included) to the other. `OPENJEV_HARDWARE` picks a folder in `docker/hardware` with a settings file
+  for each model: `rtx3090x2` and `rtx4090x2` run one model on each GPU, `rtxpro6000` both on the one
+  GPU. The other models (d1, Laya, Verdict, CLM, JevK5, Clef) are profiles of the same compose,
+  passed on by the decider container through `OPENJEV_OTHER_ROUTES`.
+- pplx-decider-v1.3 on one 24 GB GPU at the full 32,768 tokens:
+  [razorback16/pplx-decider-v1.3-W4A16-GPTQ](https://huggingface.co/razorback16/pplx-decider-v1.3-W4A16-GPTQ),
+  int4 weights made with GPTQ on Decider's own prompts (`scripts/decider/w4a16.py`), 15 GiB. 97.7% top-answer
+  agreement with Perplexity's runtime (isolated mode; bf16 98.4%), JevBench public 89.6%. A fixed
+  0.8 GB cache (`OPENJEV_KV_CACHE_BYTES`) holds 8 sequences' Gated DeltaNet state, where vLLM's own
+  sizing leaves none at 32k.
+- W8A8 (int8, two 24 GB GPUs) and FP8 (RTX PRO 6000) quantizations made by `scripts/decider`.
+  Measured agreement with Perplexity's runtime: 98.2% to 98.6% of top answers in isolated mode,
+  99.3% in separate mode.
 - One vLLM image, `docker/Dockerfile`, on vLLM 0.34 and a new base,
   `openjev-base:cu130-torch2.14`, serves both pplx-decider-v1.3 and DiffusionGemma.
   `OPENJEV_BACKEND` picks the model a container serves: `decider` (the default) or
@@ -48,19 +63,21 @@ OpenJev 1.0 serves two new models: `openjev-1.0` in the `openjev` 1.0.0 image an
   each version agrees with a rerun of itself on 98% to 98.5%; images agree 100%. Speed is the
   same from 2k-token states up; states of about 50 tokens take 10 ms longer (40 ms instead of
   30 ms at one request at a time).
-- `docker-compose.diffusiongemma.yml` adds DiffusionGemma to `docker-compose.yml`: the decider
-  container passes `openjev-0.1` and `diffusiongemma-26b` to it, so one `:8080` serves every model.
 - A container that routes a text model to another container passes `/v1/chat/completions` through
   too, streams included.
-- `docker-compose.yml` is OpenJev 1.0's; `docker-compose.0.7.yml` runs the 0.7 images.
 - DiffusionGemma starts on GPUs without native FP8, such as two RTX 3090s: its checkpoint's FP8
   KV cache made vLLM's Triton attention refuse them (it needs compute capability 8.9). The image
-  now keeps the KV cache in bf16 there; `OPENJEV_KV_CACHE_DTYPE` sets it. One 24 GB GPU is too
-  small for DiffusionGemma on vLLM 0.34, with FP8 or without: the docs said 24 GB was enough.
+  now keeps the KV cache in bf16 there; `OPENJEV_KV_CACHE_DTYPE` sets it.
+- DiffusionGemma fits one 24 GB GPU at 32,768 tokens: vLLM 0.34 computed prompt logprobs 1,024
+  tokens at a time, 1 GiB of logits, which left no KV cache. `OPENJEV_PROMPT_LOGPROB_CHUNK=256`
+  computes a quarter at a time, with the same logprobs. On one RTX 3090: JevBench public 81.4%.
+- DiffusionGemma is one of OpenJev 1.0's two top models, beside pplx-decider-v1.3, with its own
+  page, `docs/diffusiongemma.md`. The other models' page is `docs/other-models.md` (was
+  `docs/openjev-0.7.md`).
 - The README is a short overview: the models, their accuracy (the Jev Decision Index and
   JevBench public), their speed on one RTX PRO 6000 and on two RTX 3090s, how each model's
-  answers are read, and the APIs. The detail moves to `docs/`: `openjev-1.0.md`,
-  `openjev-0.7.md`, `speed.md`, `api.md` and `settings.md`.
+  answers are read, and the APIs. The detail moves to `docs/`: `pplx-decider.md`, `d1.md`,
+  `diffusiongemma.md`, `other-models.md`, `speed.md`, `api.md` and `settings.md`.
 
 ## 0.7.2 (2026-10-12)
 

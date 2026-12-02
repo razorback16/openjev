@@ -17,27 +17,29 @@ OpenJev is an independent project. It is not affiliated with or endorsed by Type
 
 ## Models
 
-OpenJev 1.0 serves three models. The default, `openjev-latest`, is Perplexity's
-pplx-decider-v1.3.
+OpenJev 1.0's two top models are Perplexity's pplx-decider-v1.3, the default (`openjev-latest`),
+and NVIDIA and Google's DiffusionGemma:
 
 | Model id | Model | Size | Reads | GPU memory |
 |---|---|---|---|---|
-| `openjev-1.0` (`openjev-latest`) | [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) by Perplexity | 27B | text and images, 32,768 tokens | two 24 GB GPUs (int8) or one 96 GB GPU (FP8) |
+| `pplx-decider-v1.3` (`openjev-latest`) | [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) by Perplexity | 27B | text and images, 32,768 tokens | one 24 GB GPU (int4), two (int8) or one 96 GB GPU (FP8) |
+| `diffusiongemma-26b` | [DiffusionGemma 26B-A4B](https://huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4) by NVIDIA / Google, NVFP4 | 26B, 4B active | text and images, 65,536 tokens; also writes text | one 24 GB GPU (32,768 tokens) or two; or a Mac with MLX |
+
+It also runs these:
+
+| Model id | Model | Size | Reads | GPU memory |
+|---|---|---|---|---|
 | `d1-2b` | [d1-2B](https://huggingface.co/LiquidAI/d1-2B) by Liquid AI | 1.9B | text and images, 8,192 tokens | 5.4 GB, or 2.8 GB on each of two GPUs |
 | `d1-3b` | [d1-3B](https://huggingface.co/LiquidAI/d1-3B) by Liquid AI | 3.1B | text and images, 32,768 tokens | 9.2 GB |
-
-OpenJev 0.7's models still run from their images ([details](docs/openjev-0.7.md)). codiv.ai no
-longer serves them.
-
-| Model id | Model | Size | Reads | GPU memory |
-|---|---|---|---|---|
-| `openjev-0.1` | [DiffusionGemma 26B-A4B](https://huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4) by NVIDIA / Google, NVFP4 | 26B, 4B active | text and images, 65,536 tokens | more than 24 GB, or two 24 GB GPUs; or a Mac with MLX |
 | `clef-1.0` | [Clef](https://huggingface.co/Cloudflare/clef) by Cloudflare, NVFP4 | 27B | text and images, 16,384 tokens | a Blackwell GPU, 23 GB of weights |
 | `clef-flash-1.0` | [Clef-flash](https://huggingface.co/Cloudflare/clef-flash) by Cloudflare, NVFP4 | 9B | text and images, 16,384 tokens | a Blackwell GPU, 10 GB of weights |
 | `jevk5-0.3` | [JevK5](https://github.com/allebee/jevk5) by Alibi Serikbay | 4B | text, 16,384 tokens | one 24 GB GPU |
 | `clm-v0.1` | [CLM](https://github.com/Contrastive-LM/CLM) by Contrastive-LM | 8B | text, 2,048 tokens | one 24 GB GPU |
 | `laya-1.0` | [Laya](https://github.com/NandhaKishorM/laya) by Nandakishor M / Convai Innovations | 421M | text, 1,024 tokens | 2.5 GB, or the CPU |
 | `verdict-1.4` | [Verdict](https://github.com/Heman10x-NGU/Verdict-open-jev) by Heman10x | 151M | text, 512 tokens | 1.2 GB, or the CPU |
+
+d1 runs from OpenJev 1.0's images; Clef, JevK5, CLM, Laya and Verdict from OpenJev 0.7's
+([details](docs/other-models.md)).
 
 A choice can have up to 255 options (Verdict: 24), a score up to 10 levels.
 
@@ -52,10 +54,10 @@ that nobody can train on. JevBench public is [JevBench](https://github.com/fstan
 
 | Model | Decision Index Full score | Public benchmarks | Accuracy | Calibration error (ECE) | JevBench public |
 |---|---:|---:|---:|---:|---:|
-| **`openjev-1.0`** | **67.7** | **69.7** | **80.3%** | 0.042 | **90.5%** |
+| **`pplx-decider-v1.3`** | **67.7** | **69.7** | **80.3%** | 0.042 | **90.5%** |
+| `diffusiongemma-26b` | 37.6 | 37.8 | 62.1% | 0.232 | 81.4% |
 | `clef-1.0` | 54.9 | 61.7 | 77.8% | 0.040 | |
 | `clef-flash-1.0` | 44.4 | 56.2 | 75.6% | 0.025 | |
-| `openjev-0.1` (DiffusionGemma) | 37.6 | 37.8 | 62.1% | 0.232 | 81.4% |
 | `jevk5-0.3` | 36.6 | 41.1 | 65.7% | 0.061 | 87.4% |
 | `d1-2b` | 34.4 | 51.1 | 71.9% | **0.012** | 76.6% |
 | `d1-3b` | 31.1 | 49.0 | 70.2% | 0.047 | 74.9% |
@@ -64,11 +66,11 @@ that nobody can train on. JevBench public is [JevBench](https://github.com/fstan
 | `verdict-1.4` | 2.0 | 1.9 | 36.9% | 0.154 | |
 | *Jev 1.14 (TypeSafe, for reference)* | *60.2* | *60.7* | *74.3%* | *0.080* | |
 
-`openjev-1.0` ranks 34th of the 345 systems on the Decision Index, above Jev 1.14. The Index
+`pplx-decider-v1.3` ranks 34th of the 345 systems on the Decision Index, above Jev 1.14. The Index
 measured each model's own release; the DiffusionGemma row is OpenJev's own server. OpenJev's
 quantized checkpoints agree with the releases on 98% to 99% of top answers, and the JevBench
-column is measured on them (`openjev-1.0`: the 2x RTX 3090 int8 checkpoint).
-[docs/openjev-1.0.md](docs/openjev-1.0.md#accuracy) has the agreement measurements.
+column is measured on them (`pplx-decider-v1.3`: the 2x RTX 3090 int8 checkpoint).
+[docs/pplx-decider.md](docs/pplx-decider.md#accuracy) has the agreement measurements.
 
 ## Speed
 
@@ -83,10 +85,10 @@ measured. [docs/speed.md](docs/speed.md) has the p95s, the token counts and the 
 
 | Model | 100 tokens | 1k tokens | 4k tokens | 16k tokens | 1k tokens + image |
 |---|---:|---:|---:|---:|---:|
-| `openjev-1.0` | 64 ms · 17/s | 194 ms · 5.2/s | 621 ms · 1.4/s | 2.9 s · 0.3/s | 432 ms · 2.1/s |
+| `pplx-decider-v1.3` | 64 ms · 17/s | 194 ms · 5.2/s | 621 ms · 1.4/s | 2.9 s · 0.3/s | 432 ms · 2.1/s |
+| `diffusiongemma-26b` | 87 ms · 38/s | 111 ms · 21/s | 220 ms · 7.0/s | 803 ms · 1.5/s | 141 ms · 16/s |
 | `d1-2b` | 10 ms · 177/s | 20 ms · 63/s | 52 ms · 20/s |  | 92 ms · 21/s |
 | `d1-3b` | 11 ms · 96/s | 26 ms · 40/s | 80 ms · 13/s | 336 ms · 3.1/s | 146 ms · 10/s |
-| `openjev-0.1` | 87 ms · 38/s | 111 ms · 21/s | 220 ms · 7.0/s | 803 ms · 1.5/s | 141 ms · 16/s |
 | `clef-1.0` | 65 ms · 23/s | 119 ms · 9.1/s | 368 ms · 2.9/s |  | 263 ms · 4.2/s |
 | `clef-flash-1.0` | 29 ms · 72/s | 44 ms · 29/s | 125 ms · 9.0/s |  | 104 ms · 14/s |
 | `jevk5-0.3` | 43 ms · 47/s | 72 ms · 16/s | 163 ms · 6.0/s |  |  |
@@ -94,15 +96,16 @@ measured. [docs/speed.md](docs/speed.md) has the p95s, the token counts and the 
 | `laya-1.0` | 11 ms · 98/s | 22 ms · 49/s |  |  |  |
 | `verdict-1.4` | 7 ms · 153/s | 9 ms · 133/s |  |  |  |
 
-**Two RTX 3090 (24 GB each, NVLink)**: `openjev-1.0` and d1-2B over both GPUs, the others on one.
-DiffusionGemma runs over both GPUs too. Clef's NVFP4 checkpoints need Blackwell.
+**Two RTX 3090 (24 GB each, NVLink)**: `pplx-decider-v1.3`, DiffusionGemma and d1-2B over both GPUs,
+the others on one. DiffusionGemma on one RTX 3090 is in [docs/speed.md](docs/speed.md#1x-rtx-3090-diffusiongemma).
+Clef's NVFP4 checkpoints need Blackwell.
 
 | Model | 100 tokens | 1k tokens | 4k tokens | 16k tokens | 1k tokens + image |
 |---|---:|---:|---:|---:|---:|
-| `openjev-1.0` | 114 ms · 11/s | 323 ms · 3.1/s | 1.1 s · 0.9/s | 5.0 s · 0.2/s | 764 ms · 1.4/s |
+| `pplx-decider-v1.3` | 114 ms · 11/s | 323 ms · 3.1/s | 1.1 s · 0.9/s | 5.0 s · 0.2/s | 764 ms · 1.4/s |
+| `diffusiongemma-26b` | 128 ms · 18/s | 218 ms · 7.6/s | 512 ms · 2.4/s | 2.1 s · 0.5/s | 271 ms · 6.4/s |
 | `d1-2b` | 21 ms · 64/s | 48 ms · 23/s | 144 ms · 7.3/s |  | 197 ms · 7.2/s |
 | `d1-3b` | 25 ms · 40/s | 68 ms · 15/s | 222 ms · 4.8/s | 882 ms · 1.2/s | 341 ms · 3.7/s |
-| `openjev-0.1` | 128 ms · 18/s | 218 ms · 7.6/s | 512 ms · 2.4/s | 2.1 s · 0.5/s | 271 ms · 6.4/s |
 | `jevk5-0.3` | 94 ms · 16/s | 199 ms · 5.5/s | 486 ms · 1.9/s |  |  |
 | `clm-v0.1` | 59 ms · 34/s | 196 ms · 5.8/s |  |  |  |
 | `laya-1.0` | 19 ms · 55/s | 62 ms · 16/s |  |  |  |
@@ -115,16 +118,16 @@ the model a prompt with an answer position for each question, reads the probabil
 puts on each option there, and returns that distribution. `confidence` is `1 − H(p)/ln K`: 1
 when the model is certain, 0 when every option is equally likely. How each model is read:
 
-- **`openjev-1.0`**: pplx-decider-v1.3 is Qwen3.8-27B whose full-attention layers see the whole
+- **`pplx-decider-v1.3`**: pplx-decider-v1.3 is Qwen3.8-27B whose full-attention layers see the whole
   sequence, not only what comes before. Each question ends in a marker token, and a readout head
   scores up to 255 options from the hidden state there, with Perplexity's calibrated temperature.
   The state is read once for all of a request's questions, as Perplexity trained it. Prompts come
   from the checkpoint's own protocol code.
+- **`diffusiongemma-26b`**: DiffusionGemma is a diffusion model. OpenJev masks one token per question in
+  its canvas and reads the label tokens' probabilities in one read-only pass, reading again
+  when an answer is uncertain ([how](docs/diffusiongemma.md#how-it-reads)).
 - **`d1-2b`, `d1-3b`**: Liquid AI's code, which ships with the weights, reads all of a request's
   questions in one pass ("set" attention) and scores each question's options at its answer slot.
-- **`openjev-0.1`**: DiffusionGemma is a diffusion model. OpenJev masks one token per question in
-  its canvas and reads the label tokens' probabilities in one read-only pass, reading again
-  when an answer is uncertain ([how](docs/openjev-0.7.md#how-it-reads)).
 - **`clef-1.0`, `clef-flash-1.0`**: Cloudflare's joint schema head scores every option of every
   question from the final hidden states, in one pass.
 - **`jevk5-0.3`**: the options are lettered A to P, and the answer is a softmax over the letters'
@@ -199,9 +202,9 @@ d.answers[0].probability  # P(yes)
 
 ## Run it
 
-OpenJev 1.0 is two containers: `openjev-1.0` on vLLM, and d1 on Liquid AI's transformers code.
-The first passes `d1-2b` requests to the second, so `:8080` serves both. Pick your GPUs'
-settings with `OPENJEV_HARDWARE`:
+OpenJev 1.0's compose runs its two top models in their own containers from one vLLM image:
+pplx-decider-v1.3 and DiffusionGemma. The decider container serves `:8080` and passes DiffusionGemma's
+requests to the other, text generation included. Pick your GPUs' settings with `OPENJEV_HARDWARE`:
 
 ```bash
 git clone https://github.com/razorback16/openjev && cd openjev
@@ -209,23 +212,34 @@ OPENJEV_HARDWARE=rtx3090x2 docker compose up -d     # or rtx4090x2, rtxpro6000
 curl localhost:8080/v1/models
 ```
 
-| `OPENJEV_HARDWARE` | GPUs | `openjev-1.0` | d1 |
+| `OPENJEV_HARDWARE` | GPUs | `pplx-decider-v1.3` | `diffusiongemma-26b` |
 |---|---|---|---|
-| `rtx3090x2` | 2x RTX 3090 (24 GB, NVLink) | int8 (W8A8) checkpoint over both GPUs | d1-2B over both |
+| `rtx3090x2` | 2x RTX 3090 (24 GB) | int4 (W4A16 GPTQ) checkpoint on GPU 0, 32,768 tokens | on GPU 1, 32,768 tokens |
 | `rtx4090x2` | 2x RTX 4090 (24 GB) | the same (not measured) | the same |
-| `rtxpro6000` | 1x RTX PRO 6000 Blackwell (96 GB) | FP8 checkpoint | beside it |
+| `rtxpro6000` | 1x RTX PRO 6000 Blackwell (96 GB) | FP8 checkpoint | beside it, 65,536 tokens |
 
-pplx-decider-v1.3's bf16 weights (49 GiB) do not fit 24 GB GPUs, so you make the int8 or FP8
-checkpoint once with [`scripts/decider`](scripts/decider/README.md). A GPU with 60 GB or more
-can serve the bf16 release as it is. `OPENJEV_D1=d1-3b` runs d1-3B in place of d1-2B.
-OpenJev 0.7's models: `docker compose -f docker-compose.0.7.yml up -d`.
+The int4 checkpoint downloads from [Hugging Face](https://huggingface.co/razorback16/pplx-decider-v1.3-W4A16-GPTQ)
+on first start; the FP8 one you make once with [`scripts/decider`](scripts/decider/README.md). A model
+can also run alone with `docker run`, for example pplx-decider-v1.3 in int8 over two 24 GB GPUs, twice
+as fast as int4 on one ([settings](docs/pplx-decider.md)), or DiffusionGemma over two
+([settings](docs/diffusiongemma.md#nvidia-gpu)).
+
+The other models are compose profiles beside the top two, where the GPUs leave room (about 14 GB on
+an RTX PRO 6000): `d1`, `laya`, `verdict`, `clm`, `jevk5` and `clef`, each with its route in
+`OPENJEV_OTHER_ROUTES` ([d1](docs/d1.md), [the others](docs/other-models.md)):
+
+```bash
+OPENJEV_OTHER_ROUTES=d1-2b=http://d1:8080 OPENJEV_HARDWARE=rtxpro6000 docker compose --profile d1 up -d
+```
 
 ## Documentation
 
-- [OpenJev 1.0](docs/openjev-1.0.md): pplx-decider-v1.3 and d1 in detail: images, quantizations,
-  question layout, accuracy against Perplexity's runtime, settings.
-- [OpenJev 0.7's models](docs/openjev-0.7.md): DiffusionGemma (vLLM and Apple silicon), Laya,
-  Verdict, CLM, JevK5 and Clef.
+- [pplx-decider-v1.3](docs/pplx-decider.md): images, quantizations, question layout, accuracy
+  against Perplexity's runtime, settings.
+- [d1-2B and d1-3B](docs/d1.md): memory, warm-up, settings.
+- [DiffusionGemma](docs/diffusiongemma.md): how it reads, NVIDIA GPUs (one or two 24 GB GPUs
+  included), Apple silicon, performance.
+- [Other models](docs/other-models.md): Laya, Verdict, CLM, JevK5 and Clef.
 - [Speed](docs/speed.md): both setups in detail, and how to measure your own.
 - [API reference](docs/api.md): fields, extensions, errors and the Decisions API mapping.
 - [Settings](docs/settings.md): the environment variables every backend shares.

@@ -13,7 +13,8 @@ cfg = json.loads((ckpt / "decision_config.json").read_text())
 proc = AutoProcessor.from_pretrained(str(ckpt)); proc.image_processor.size = {"shortest_edge": MIN_PIXELS, "longest_edge": cfg["max_pixels"]}
 enc = Encoder(proc, cfg["codes"])
 dev = os.environ.get("DEVICE", "cpu")
-kw = {"device_map": "auto", "max_memory": {0: "20GiB", 1: "20GiB", "cpu": "120GiB"}} if dev == "auto" else {"device_map": dev}
+g = os.environ.get("GPU_GIB", "20") + "GiB"  # per GPU, with DEVICE=auto; the rest stays on the CPU
+kw = {"device_map": "auto", "max_memory": {**{i: g for i in range(torch.cuda.device_count())}, "cpu": "200GiB"}} if dev == "auto" else {"device_map": dev}
 model = Qwen3_5Model.from_pretrained(str(ckpt), dtype=torch.bfloat16, attn_implementation="sdpa", **kw).eval()
 enable_noncausal_full_attention(model.language_model)
 stats = {}
