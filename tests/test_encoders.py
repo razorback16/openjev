@@ -562,6 +562,14 @@ def test_clef_takes_images(clef_client):
     assert sent.size == (4, 3) and sent.mode == "RGB"
 
 
+def test_clef_corrupt_image_is_a_400(clef_client):
+    image = "data:image/png;base64," + base64.b64encode(b"not an image").decode()
+    r = clef_client.post("/v1/systemone", json=dict(REQUEST, model="clef-1.0", images=[image]))
+    assert r.status_code == 400, r.text
+    assert "could not read an image" in r.json()["detail"]
+    assert not clef_client.stub.records
+
+
 def test_clef_vllm_prompt_collapses_image_runs():
     from openjev.clef_plugin import vllm_prompt
 
@@ -754,6 +762,14 @@ def test_decider_answers_to_its_old_name_without_listing_it(decider_client):
     assert r.status_code == 200, r.text
     assert r.json()["model"] == "pplx-decider-v1.3"
     assert "openjev-1.0" not in [m["name"] for m in decider_client.get("/v1/models").json()["models"]]
+
+
+def test_decider_corrupt_image_is_a_400(decider_client):
+    image = "data:image/png;base64," + base64.b64encode(b"not an image").decode()
+    r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="pplx-decider-v1.3", images=[image]))
+    assert r.status_code == 400, r.text
+    assert "could not read an image" in r.json()["detail"]
+    assert not decider_client.proto.requests
 
 
 def test_decider_question_over_the_context_is_a_400(decider_client):

@@ -513,6 +513,12 @@ class ClefEngine(EncoderEngine):
         if self.engine is not None:
             self.engine.shutdown()
 
+    def decode_images(self, images):
+        try:
+            return [decode_image(part) for part in images]
+        except Exception as e:  # noqa: BLE001 - api.image_parts checked it; a corrupt file is still the caller's
+            raise SchemaError(f"{self.model_name} could not read an image: {e}", ("body", "images")) from None
+
     async def read_async(self, state, qs, images=None):
         """[probabilities per question, in the caller's option order], input tokens. All of a
         request's questions are one prompt and one pass: the head reads them jointly. They keep
@@ -526,7 +532,7 @@ class ClefEngine(EncoderEngine):
                   "questions": {q["key"]: {"type": q["type"], "instructions": q["raw_instructions"],
                                            "criteria": q["criteria"]} for q in qs}}
         if images:
-            record["images"] = [decode_image(part) for part in images]
+            record["images"] = self.decode_images(images)
         try:
             enc = await asyncio.to_thread(self.jsm.encode_record, self.tok, record, self.s.clef_max_tokens,
                                           processor=self.processor)
@@ -648,7 +654,7 @@ class DeciderEngine(ClefEngine):
                    "questions": {q["key"]: {"type": q["type"], "instructions": q["raw_instructions"],
                                             "criteria": q["criteria"]} for q in qs}}
         if images:
-            request["images"] = [decode_image(part) for part in images]
+            request["images"] = self.decode_images(images)
         try:
             plan = await asyncio.to_thread(self.encoder.plan, request, self.s.decider_max_tokens, self.s.decider_mode)
         except (self.proto.RequestError, self.proto.LengthError) as e:
