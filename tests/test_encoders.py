@@ -722,6 +722,14 @@ def test_decider_isolated_reads_the_state_once(decider_client):
     assert params.task == "token_classify"
 
 
+def test_decider_missing_local_checkpoint_fails_clearly():
+    import asyncio
+
+    engine = encoders.DeciderEngine(Settings(backend="decider", decider_model="/models/not-made-yet"))
+    with pytest.raises(ValueError, match="scripts/decider"):
+        asyncio.run(engine.start())
+
+
 def test_decider_mode_defaults_to_isolated(monkeypatch):
     monkeypatch.delenv("OPENJEV_DECIDER_MODE", raising=False)
     assert Settings().decider_mode == "isolated"

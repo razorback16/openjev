@@ -2,6 +2,7 @@
 vllm/
 logs/
 dl.log
+models/
 __pycache__/
 *.egg-info/
 .env

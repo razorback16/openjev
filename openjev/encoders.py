@@ -563,8 +563,10 @@ class ClefFlashEngine(ClefEngine):
     checkpoint = "alpha-x-ai/clef-flash-NVFP4"
 
 
-# The revision this code was checked against Perplexity's own runtime (pplx_decider).
-DECIDER_CHECKPOINTS = {"perplexity-ai/pplx-decider-v1.3": "1e8da83870a39a7213293b152d895c69ca8182e1"}
+# The revisions this code was checked against Perplexity's own runtime (pplx_decider): the release,
+# and the int4 GPTQ quantization the 24 GB GPU settings serve (scripts/decider/w4a16.py).
+DECIDER_CHECKPOINTS = {"perplexity-ai/pplx-decider-v1.3": "1e8da83870a39a7213293b152d895c69ca8182e1",
+                       "razorback16/pplx-decider-v1.3-W4A16-GPTQ": "149f592ec64f44d61c77baa6d34e169d3f8eb6cb"}
 
 
 def decider_protocol(model_dir):
@@ -602,6 +604,12 @@ class DeciderEngine(ClefEngine):
     checkpoint = "perplexity-ai/pplx-decider-v1.3"
 
     async def start(self):
+        model = self.s.decider_model or self.checkpoint
+        if os.path.isabs(model) and not os.path.isdir(model):
+            # a local checkpoint, such as the rtxpro6000 settings' FP8, has to be made first
+            raise ValueError(f"OPENJEV_DECIDER_MODEL={model} is not a directory. Make that checkpoint with "
+                             "scripts/decider (see its README) in OPENJEV_MODELS_DIR, or leave "
+                             "OPENJEV_DECIDER_MODEL empty to serve the bf16 release (60 GB of GPU memory).")
         from transformers import AutoProcessor
         from vllm.engine.arg_utils import AsyncEngineArgs
         from vllm.v1.engine.async_llm import AsyncLLM
@@ -611,7 +619,6 @@ class DeciderEngine(ClefEngine):
         accept_format_2()
         if self.s.decider_mode not in ("separate", "isolated"):
             raise ValueError(f"OPENJEV_DECIDER_MODE must be separate or isolated, not {self.s.decider_mode!r}")
-        model = self.s.decider_model or self.checkpoint
         path = model
         if not os.path.isdir(path):
             from huggingface_hub import snapshot_download

@@ -29,7 +29,8 @@ as compose profiles beside the top two.
   of request shapes before `/health` answers, so no request waits for a compile; a shape the
   warm-up missed is read without compiling (`OPENJEV_D1_COMPILE`). The `d1-cache` volume keeps
   the kernels across restarts. d1 then limits its GPU memory to the warm-up's peak plus 0.25 GiB
-  (`OPENJEV_D1_GPU_MEMORY` sets it instead), and in compose starts after OpenJev 1.0 is healthy.
+  (`OPENJEV_D1_GPU_MEMORY` sets it instead), and in compose starts after the two top models are
+  healthy.
 - `OPENJEV_DEVICE=cuda:0,cuda:1` splits d1-2B over two GPUs, about 2.8 GB on each, at about
   the speed of one. On two RTX 3090s, d1-2B reads
   a 100-token state at 104 req/s and a 1k-token state at 25 req/s (32 at a time). d1-3B runs on

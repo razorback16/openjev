@@ -2,6 +2,8 @@
 vllm/
 logs/
 dl.log
+# local checkpoints (OPENJEV_MODELS_DIR, mounted at run time, never built in)
+models/
 tests/
 **/__pycache__/
 *.egg-info/

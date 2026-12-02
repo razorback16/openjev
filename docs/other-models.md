@@ -30,7 +30,7 @@ on their own there: each image serves `:8080` itself (the `docker run` lines bel
 
 Compose pulls their images. To build them, build the torch 2.13 base first. They share its CUDA,
 Python and PyTorch layers (about 8.7 GB on disk). Tag each image as compose names it, so compose
-uses it instead of pulling (`docker compose build` would also rebuild the decider image, which
+uses it instead of pulling (`docker compose build` would also rebuild the top models' image, which
 they start after):
 
 ```bash

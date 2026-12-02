@@ -73,7 +73,8 @@ services:
     deploy: *gpu
     restart: unless-stopped
 
-  # The other models. Each starts after the decider is up and takes a fixed share of the GPU.
+  # The other models. Each starts after both top models are up, so that no vLLM measures free GPU
+  # memory while another model loads, and takes a fixed share of the GPU.
 
   # d1-2B (5.4 GB) or d1-3B (9.2 GB, OPENJEV_D1=d1-3b) on Liquid AI's transformers code; route
   # d1-2b=http://d1:8080 (or d1-3b=...). OPENJEV_DEVICE picks its GPU (default the first).
@@ -88,8 +89,9 @@ services:
     volumes:
       - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
       - d1-cache:/root/.cache/openjev-d1   # its compiled kernels
-    depends_on: &after-decider
+    depends_on: &after-top
       decider: {condition: service_healthy}
+      diffusiongemma: {condition: service_healthy}
     deploy: *gpu
     restart: unless-stopped
 
@@ -102,7 +104,7 @@ services:
     environment: *other-env
     volumes: &hf
       - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
-    depends_on: *after-decider
+    depends_on: *after-top
     deploy: *gpu
     restart: unless-stopped
 
@@ -112,7 +114,7 @@ services:
     profiles: [verdict]
     environment: *other-env
     volumes: *hf
-    depends_on: *after-decider
+    depends_on: *after-top
     deploy: *gpu
     restart: unless-stopped
 
@@ -129,7 +131,7 @@ services:
       - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
       - vllm-cache:/root/.cache/vllm
     ipc: host
-    depends_on: *after-decider
+    depends_on: *after-top
     deploy: *gpu
     restart: unless-stopped
 
@@ -143,7 +145,7 @@ services:
       OPENJEV_GPU_UTIL: ${OPENJEV_JEVK5_GPU_UTIL:-0.12}
     volumes: *hf-vllm
     ipc: host
-    depends_on: *after-decider
+    depends_on: *after-top
     deploy: *gpu
     restart: unless-stopped
 
@@ -162,7 +164,7 @@ services:
       - vllm-cache:/root/.cache/vllm
       - flashinfer-cache:/root/.cache/flashinfer
     ipc: host
-    depends_on: *after-decider
+    depends_on: *after-top
     deploy: *gpu
     restart: unless-stopped
 
