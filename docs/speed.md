@@ -129,6 +129,11 @@ reads an image as about 300 tokens, the vision-language models as about 1,500 to
 
 ## Measure your own
 
+`scripts/speed.py` made these tables. It needs a checkout of
+[JevBench](https://github.com/fstandhartinger/jevbench) for the states and questions:
+`python scripts/speed.py --jevbench ../jevbench --model pplx-decider-v1.3 --out speed.jsonl --states 100,1000,4000,16000 --image`.
+Each row it prints is one cell: median and p95 latency, and requests per second.
+
 `scripts/bench.py` measures one server under rising concurrency:
 `python scripts/bench.py --url http://127.0.0.1:8080`. Its docstring lists the options. Its
 requests are not the ones above (it asks the README example's questions, with no image), so its
