@@ -65,6 +65,13 @@ as compose profiles beside the top two.
   30 ms at one request at a time).
 - A container that routes a text model to another container passes `/v1/chat/completions` through
   too, streams included.
+- `/health` answers 503 (`engine_dead`) when the vLLM engine inside the server has died (a CUDA
+  out-of-memory error, say) while the API server stays up, so the container's healthcheck fails
+  and it can be restarted.
+- MLX chat streaming: the end marker is queued once, behind every pending chunk, so a slow reader
+  no longer loses all of its text and a fast reply no longer arrives empty.
+- An image that decodes from base64 but is not a valid image gets a 400 from pplx-decider-v1.3 and
+  Clef, as it already did from d1, instead of a 500.
 - DiffusionGemma starts on GPUs without native FP8, such as two RTX 3090s: its checkpoint's FP8
   KV cache made vLLM's Triton attention refuse them (it needs compute capability 8.9). The image
   now keeps the KV cache in bf16 there; `OPENJEV_KV_CACHE_DTYPE` sets it.

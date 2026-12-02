@@ -68,7 +68,8 @@ that nobody can train on. JevBench public is [JevBench](https://github.com/fstan
 
 `pplx-decider-v1.3` ranks 34th of the 345 systems on the Decision Index, above Jev 1.14. The Index
 measured each model's own release; the DiffusionGemma row is OpenJev's own server. OpenJev's
-quantized checkpoints agree with the releases on 98% to 99% of top answers, and the JevBench
+quantized checkpoints agree with the releases on 97.7% to 99.3% of top answers (the default int4
+one on a 24 GB GPU 97.7%, against 98.4% for the bf16 release in the same mode), and the JevBench
 column is measured on them (`pplx-decider-v1.3`: the 2x RTX 3090 int8 checkpoint).
 [docs/pplx-decider.md](docs/pplx-decider.md#accuracy) has the agreement measurements.
 

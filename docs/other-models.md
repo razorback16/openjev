@@ -28,12 +28,18 @@ curl localhost:8080/v1/models
 On an RTX PRO 6000 the top models leave about 14 GB. On 24 GB GPUs they leave none, so run these
 on their own there: each image serves `:8080` itself (the `docker run` lines below).
 
-To build these images, build the torch 2.13 base first. They share its CUDA, Python and PyTorch
-layers (about 8.7 GB on disk):
+Compose pulls their images. To build them, build the torch 2.13 base first. They share its CUDA,
+Python and PyTorch layers (about 8.7 GB on disk). Tag each image as compose names it, so compose
+uses it instead of pulling (`docker compose build` would also rebuild the decider image, which
+they start after):
 
 ```bash
 docker build -f docker/Dockerfile.base --build-arg TORCH_VERSION=2.13.0 -t razorback16/openjev-base:cu130-torch2.13 .
-docker compose --profile laya --profile verdict --profile clm --profile jevk5 --profile clef build
+docker build -f docker/Dockerfile.laya -t razorback16/openjev-laya:0.7.0 .
+docker build -f docker/Dockerfile.verdict -t razorback16/openjev-verdict:0.7.0 .
+docker build -f docker/Dockerfile.clm -t razorback16/openjev-clm:0.7.0 .
+docker build -f docker/Dockerfile.jevk5 -t razorback16/openjev-jevk5:0.7.1 .
+docker build -f docker/Dockerfile.clef -t razorback16/openjev-clef:0.7.2 .
 ```
 
 OpenJev 0.7's DiffusionGemma image, `razorback16/openjev-diffusiongemma:0.7.0`, is still built by
@@ -58,11 +64,11 @@ so an answer is still a distribution over your options.
   Verdict's v1.4 inference engine: ModernBERT-base with a GLiClass head, calibrated per option
   count.
 
-Each model runs in its own container (`OPENJEV_BACKEND=laya` or `verdict`). The quick start runs
-both beside DiffusionGemma on the same GPU. The `openjev` container sends their requests to them
-(`OPENJEV_MODEL_ROUTES`), so `:8080` serves all three models. `/v1/models` lists a routed model even
-when its container is stopped. A request for it then gets a 503. On a GPU both models use bf16
-weights and need about 3.7 GB together. Set `OPENJEV_GPU_UTIL` to keep that memory free.
+Each model runs in its own container (`OPENJEV_BACKEND=laya` or `verdict`): in compose, the `laya`
+and `verdict` profiles. The `decider` container sends their requests to them (their routes in
+`OPENJEV_OTHER_ROUTES`), so `:8080` serves them beside the two top models. `/v1/models` lists a
+routed model even when its container is stopped. A request for it then gets a 503. On a GPU both
+models use bf16 weights and need about 3.7 GB together, which the `rtxpro6000` settings leave free.
 
 Measured on an RTX PRO 6000 with 16 questions per request. GPU memory is the `nvidia-smi` value,
 CUDA context included. A short state is about 50 tokens. A full state fills the model's limit.

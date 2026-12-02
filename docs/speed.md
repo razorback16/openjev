@@ -1,6 +1,6 @@
 # Speed
 
-Every OpenJev model, measured with one script on two setups, 2026-12-01: one RTX PRO 6000
+Every OpenJev model, measured with the same requests on two setups, 2026-12-01: one RTX PRO 6000
 Blackwell (96 GB), and two RTX 3090 (24 GB each, NVLink). One model ran on the GPUs at a time,
 from its released image, with nothing else on the GPUs.
 
@@ -130,4 +130,8 @@ reads an image as about 300 tokens, the vision-language models as about 1,500 to
 ## Measure your own
 
 `scripts/bench.py` measures one server under rising concurrency:
-`python scripts/bench.py --url http://127.0.0.1:8080`. Its docstring lists the options.
+`python scripts/bench.py --url http://127.0.0.1:8080`. Its docstring lists the options. Its
+requests are not the ones above (it asks the README example's questions, with no image), so its
+numbers are not comparable with these tables. `scripts/decider/bench.py` sends requests like
+these (JevBench states and questions, the same image, 20 s cells at 1 and 16 at a time) over its
+own grid of states and question counts.

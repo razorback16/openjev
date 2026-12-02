@@ -10,8 +10,10 @@
 | `GET /v1/models` | the models the server runs, routed ones included (`OPENJEV_MODEL_ROUTES`) |
 
 `openjev-latest`, `jev-latest` and `jev-preview` name the server's default model,
-`pplx-decider-v1.3`, so the TypeSafe SDKs' defaults work. On a server that runs one other model
-alone, they name that model. The names models had before 1.0, `openjev-1.0` (pplx-decider-v1.3)
+`pplx-decider-v1.3`, so the TypeSafe SDKs' defaults work. On a server that runs DiffusionGemma
+alone, all three name DiffusionGemma. On one that runs another model alone (d1, Laya, Verdict, CLM,
+JevK5 or Clef), `jev-latest` and `jev-preview` name that model, and `openjev-latest` gets `400`
+`Unknown model`. The names models had before 1.0, `openjev-1.0` (pplx-decider-v1.3)
 and `openjev-0.1` (DiffusionGemma), still work; `/v1/models` lists only the models' own names, and
 responses carry them.
 
