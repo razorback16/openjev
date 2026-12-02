@@ -609,7 +609,7 @@ class DeciderEngine(ClefEngine):
             # a local checkpoint, such as the rtxpro6000 settings' FP8, has to be made first
             raise ValueError(f"OPENJEV_DECIDER_MODEL={model} is not a directory. Make that checkpoint with "
                              "scripts/decider (see its README) in OPENJEV_MODELS_DIR, or leave "
-                             "OPENJEV_DECIDER_MODEL empty to serve the bf16 release (60 GB of GPU memory).")
+                             "OPENJEV_DECIDER_MODEL empty to serve the bf16 release (about 60 GB of GPU memory, see the settings file).")
         from transformers import AutoProcessor
         from vllm.engine.arg_utils import AsyncEngineArgs
         from vllm.v1.engine.async_llm import AsyncLLM
