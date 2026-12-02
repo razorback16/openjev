@@ -1,8 +1,9 @@
 # DiffusionGemma (`diffusiongemma-26b`)
 
-[DiffusionGemma 26B-A4B](https://huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4) (NVIDIA /
-Google, NVFP4, 26B parameters with 4B active) is one of OpenJev 1.0's two top models, beside
-[pplx-decider-v1.3](pplx-decider.md). It reads text and images, up to 65,536 tokens (32,768 on one
+[DiffusionGemma 26B-A4B](https://huggingface.co/google/diffusiongemma-26B-A4B-it) (by Google,
+Apache-2.0; 26B parameters with 4B active) is one of OpenJev 1.0's two top models, beside
+[pplx-decider-v1.3](pplx-decider.md). OpenJev runs it from NVFP4 weights:
+[huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4](https://huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4). It reads text and images, up to 65,536 tokens (32,768 on one
 24 GB GPU), and it is the one OpenJev model that also writes text: `diffusiongemma-26b` on
 `/v1/chat/completions`. The settings every backend shares are in [settings.md](settings.md).
 

@@ -18,12 +18,12 @@ OpenJev is an independent project. It is not affiliated with or endorsed by Type
 ## Models
 
 OpenJev 1.0's two top models are Perplexity's pplx-decider-v1.3, the default (`openjev-latest`),
-and NVIDIA and Google's DiffusionGemma:
+and Google's DiffusionGemma:
 
 | Model id | Model | Size | Reads | GPU memory |
 |---|---|---|---|---|
 | `pplx-decider-v1.3` (`openjev-latest`) | [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) by Perplexity | 27B | text and images, 32,768 tokens | one 24 GB GPU (int4), two (int8) or one 96 GB GPU (FP8) |
-| `diffusiongemma-26b` | [DiffusionGemma 26B-A4B](https://huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4) by NVIDIA / Google, NVFP4 | 26B, 4B active | text and images, 65,536 tokens; also writes text | one 24 GB GPU (32,768 tokens) or two; or a Mac with MLX |
+| `diffusiongemma-26b` | [DiffusionGemma 26B-A4B](https://huggingface.co/google/diffusiongemma-26B-A4B-it) by Google, [NVFP4 weights](https://huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4) | 26B, 4B active | text and images, 65,536 tokens; also writes text | one 24 GB GPU (32,768 tokens) or two; or a Mac with MLX |
 
 It also runs these:
 
@@ -258,7 +258,7 @@ Apache-2.0. The models are their makers', under their own licenses: pplx-decider
 (Perplexity) is Apache-2.0, and OpenJev runs its own protocol code from the checkpoint. d1-2B
 and d1-3B (Liquid AI) are under the
 [LFM Open License v1.0](https://huggingface.co/LiquidAI/d1-2B/blob/main/LICENSE), which allows
-commercial use by organizations under $10M of annual revenue. The DiffusionGemma weights are
-Apache-2.0 (NVIDIA / Google). Laya (Nandakishor M / Convai Innovations) and Verdict (Heman10x)
+commercial use by organizations under $10M of annual revenue. DiffusionGemma (Google) is
+Apache-2.0. Laya (Nandakishor M / Convai Innovations) and Verdict (Heman10x)
 are Apache-2.0, weights and code; `openjev/encoders.py` adapts Verdict's prompt format and
 calibration from its repository. See the Clef, CLM and JevK5 pages for theirs.

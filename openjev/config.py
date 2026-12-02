@@ -180,8 +180,8 @@ SDK_ALIASES = {"jev-latest", "jev-preview"}
 MODELS = [
     {"name": "openjev-latest", "description": f"This server's default model. Currently {MODEL_VERSION}.",
      "release_date": "2026-09-18"},
-    {"name": MODEL_VERSION, "description": "DiffusionGemma 26B-A4B by NVIDIA / Google (huggingface.co/nvidia/"
-                                           "diffusiongemma-26B-A4B-it-NVFP4, Apache-2.0), NVFP4: typed reads through "
+    {"name": MODEL_VERSION, "description": "DiffusionGemma 26B-A4B by Google (Apache-2.0), NVFP4 weights "
+                                           "(huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4): typed reads through "
                                            "vLLM's structured reads, and text generation at POST /v1/chat/completions. "
                                            "Text and images, 65,536 tokens.",
      "release_date": "2026-09-18"},

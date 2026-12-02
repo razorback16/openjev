@@ -1,4 +1,4 @@
-# OpenJev 1.0: Perplexity's pplx-decider-v1.3 and NVIDIA / Google's DiffusionGemma, each in its own
+# OpenJev 1.0: Perplexity's pplx-decider-v1.3 and Google's DiffusionGemma, each in its own
 # container from the same vLLM image. The decider container serves :8080 and passes DiffusionGemma's
 # requests (diffusiongemma-26b, its old name openjev-0.1, and /v1/chat/completions) to the
 # diffusiongemma container. Pick the GPUs' settings with OPENJEV_HARDWARE, one of the folders in
