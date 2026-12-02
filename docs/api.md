@@ -8,6 +8,7 @@
 | `POST /v1/decisions` | OpenAI's [Decisions API](https://developers.openai.com/api/docs/guides/decisions): `{model, input, questions: [...]}` → `{model, answers: [...], usage}` ([below](#openai-decisions-api)) |
 | `POST /v1/chat/completions` | OpenAI-style text generation with model `diffusiongemma-26b`, on a server that runs DiffusionGemma ([below](#text-generation)) |
 | `GET /v1/models` | the models the server runs, routed ones included (`OPENJEV_MODEL_ROUTES`) |
+| `GET /health` | `{"status": "ok"}`, or 503 `{"status": "engine_dead"}` when the model's engine has died. `?routes=1` adds `routes`: each routed model's container's own `/health` status (`ok`, `engine_dead`, `timeout`, `unreachable`) and the milliseconds it took, asked with a 2 s timeout and no read, so a busy GPU doesn't slow it. The status code stays this container's own. Needs no key |
 
 `openjev-latest`, `jev-latest` and `jev-preview` name the server's default model,
 `pplx-decider-v1.3`, so the TypeSafe SDKs' defaults work. On a server that runs DiffusionGemma

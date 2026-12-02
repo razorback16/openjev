@@ -992,3 +992,33 @@ def test_d1_compile_setting_is_checked():
 def test_d1_2b_backend_name(monkeypatch):
     monkeypatch.setenv("OPENJEV_BACKEND", "d1-2b")
     assert Settings().backend == "d1"
+
+
+def test_health_reports_each_routed_container(monkeypatch):
+    """GET /health?routes=1 asks each routed container's /health once, without a read, and keeps
+    the status code this container's own."""
+    monkeypatch.setenv("OPENJEV_MODEL_ROUTES",
+                       "diffusiongemma-26b=http://dg:8080,openjev-0.1=http://dg:8080,laya-1.0=http://laya:8080,"
+                       "verdict-1.4=http://verdict:8080")
+    monkeypatch.setitem(encoders.ENGINES, "d1", FakeEngine)
+    seen = []
+
+    def handler(req):
+        seen.append(str(req.url))
+        if req.url.host == "dg":
+            return httpx.Response(503, json={"status": "engine_dead"})
+        if req.url.host == "laya":
+            raise httpx.ConnectError("x")
+        return httpx.Response(200, json={"status": "ok"})
+
+    with TestClient(create_app(Settings(backend="d1", origin_secret="s", warmup=False))) as c:
+        c.app.state.routes = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        assert c.get("/health").json() == {"status": "ok"} and not seen  # plain healthcheck: no requests
+        r = c.get("/health?routes=1")
+        assert r.status_code == 200
+        routes = r.json()["routes"]
+        assert {m: v["status"] for m, v in routes.items()} == {
+            "diffusiongemma-26b": "engine_dead", "openjev-0.1": "engine_dead",
+            "laya-1.0": "unreachable", "verdict-1.4": "ok"}
+        assert all(isinstance(v["ms"], int) for v in routes.values())
+        assert sorted(seen) == ["http://dg:8080/health", "http://laya:8080/health", "http://verdict:8080/health"]

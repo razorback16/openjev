@@ -11,6 +11,7 @@ OPENJEV_BACKEND picks what answers: DiffusionGemma through vLLM or MLX, or one
 of the small encoder models (openjev.encoders). A request for a model listed in
 OPENJEV_MODEL_ROUTES is passed through to the OpenJev container serving it.
 """
+import asyncio
 import base64
 import binascii
 import hashlib
@@ -240,13 +241,18 @@ def create_app(settings=None, tokenizer=None):
         return response
 
     @app.get("/health")
-    async def health(request: Request):
+    async def health(request: Request, routes: bool = False):
+        """This container's health. With ?routes=1, also each routed container's own /health,
+        asked at once with a short timeout: no reads, so a busy GPU doesn't slow it. The status
+        code stays this container's own, so its healthcheck never fails for another's sake."""
         # a vLLM engine that died (a CUDA OOM, say) leaves the API server up: report it, so the
         # container's healthcheck fails and it can be restarted
         llm = getattr(getattr(request.app.state, "engine", None), "engine", None)
-        if getattr(llm, "errored", False):
-            return JSONResponse({"status": "engine_dead"}, status_code=503)
-        return {"status": "ok"}
+        dead = getattr(llm, "errored", False)
+        body = {"status": "engine_dead" if dead else "ok"}
+        if routes and settings.model_routes:
+            body["routes"] = await route_health(request.app.state.routes, settings.model_routes)
+        return JSONResponse(body, status_code=503) if dead else body
 
     @app.get("/v1/models")
     async def models():
@@ -331,6 +337,34 @@ def create_app(settings=None, tokenizer=None):
 
 
 FORWARD_HEADERS = ("authorization", "x-origin-secret", "content-type")
+
+
+ROUTE_HEALTH_TIMEOUT = 2.0
+
+
+async def route_health(client, routes):
+    """{model: {"status", "ms"}} for each routed model, from its container's GET /health. Models
+    that share a container (diffusiongemma-26b and openjev-0.1) share one request."""
+    async def one(url):
+        started = time.perf_counter()
+        try:
+            r = await client.get(url + "/health", timeout=ROUTE_HEALTH_TIMEOUT)
+            try:
+                status = r.json().get("status")
+            except ValueError:
+                status = None
+            status = status or ("ok" if r.status_code == 200 else f"http_{r.status_code}")
+            if r.status_code != 200 and status == "ok":
+                status = f"http_{r.status_code}"
+        except httpx.TimeoutException:
+            status = "timeout"
+        except httpx.HTTPError:
+            status = "unreachable"
+        return {"status": status, "ms": round((time.perf_counter() - started) * 1000)}
+
+    urls = sorted(set(routes.values()))
+    results = dict(zip(urls, await asyncio.gather(*(one(u) for u in urls))))
+    return {model: results[url] for model, url in routes.items()}
 
 
 async def forward(request, url, content=None):

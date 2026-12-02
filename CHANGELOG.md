@@ -69,6 +69,8 @@ as compose profiles beside the top two.
 - `/health` answers 503 (`engine_dead`) when the vLLM engine inside the server has died (a CUDA
   out-of-memory error, say) while the API server stays up, so the container's healthcheck fails
   and it can be restarted.
+- `GET /health?routes=1` adds each routed container's own health, from its `/health` (2 s
+  timeout, no read), so a server in front of DiffusionGemma can report both models at once.
 - MLX chat streaming: the end marker is queued once, behind every pending chunk, so a slow reader
   no longer loses all of its text and a fast reply no longer arrives empty.
 - An image that decodes from base64 but is not a valid image gets a 400 from pplx-decider-v1.3 and
