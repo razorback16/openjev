@@ -741,3 +741,12 @@ def test_a_bad_setting_names_itself():
             os.environ.pop(var, None)
             if old is not None:
                 os.environ[var] = old
+
+
+def test_corrupt_image_is_a_schema_error():
+    """A data URL that decodes but isn't an image is the caller's error (400), not a 500."""
+    good = mlx_backend.ImagePrompt("sys", "state", ["data:image/png;base64," + PNG])
+    assert len(good.pil()) == 1
+    bad = mlx_backend.ImagePrompt("sys", "state", ["data:image/png;base64,bm90IGFuIGltYWdl"])
+    with pytest.raises(SchemaError, match="could not read an image"):
+        bad.pil()

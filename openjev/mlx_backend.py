@@ -69,8 +69,11 @@ class ImagePrompt:
 
         from PIL import Image
 
-        return [Image.open(BytesIO(base64.b64decode(u.partition(",")[2]))).convert("RGB")
-                for u in self.images]
+        try:
+            return [Image.open(BytesIO(base64.b64decode(u.partition(",")[2]))).convert("RGB")
+                    for u in self.images]
+        except Exception as e:  # noqa: BLE001 - api.image_parts checked it; a corrupt file is still the caller's
+            raise SchemaError(f"could not read an image: {e}", ("body", "images")) from None
 
 
 class MlxRuntime:
