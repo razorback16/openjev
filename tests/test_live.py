@@ -91,12 +91,15 @@ def test_readme_example(client, top):
 
 
 def test_image(client, top):
-    body = ask(client, {"hotdog": {"type": "noul", "instructions": "The photo shows a hot dog"},
-                        "cat": {"type": "noul", "instructions": "The photo shows a cat"}},
-               state="Look at the photo.", images=[HOTDOG], model=top)
+    qs = {"hotdog": {"type": "noul", "instructions": "The photo shows a hot dog"},
+          "cat": {"type": "noul", "instructions": "The photo shows a cat"}}
+    body = ask(client, qs, state="Look at the photo.", images=[HOTDOG], model=top)
     a = body["answers"]
     assert a["hotdog"]["noul"] > 0.8 and a["cat"]["noul"] < 0.2, a
-    assert body["usage"]["input_tokens"] > 200  # the image's tokens are counted
+    # the image's tokens are counted: a fixed 255 on DiffusionGemma, by size on pplx-decider-v1.3
+    # (this 384 x 188 photo is 74)
+    text_only = ask(client, qs, state="Look at the photo.", model=top)["usage"]["input_tokens"]
+    assert body["usage"]["input_tokens"] >= text_only + 50, (body["usage"], text_only)
 
 
 @pytest.mark.parametrize("extra", [{"steps": 4}, {"samples": 4}, {"sequential": True}])
