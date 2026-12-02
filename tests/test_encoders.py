@@ -165,7 +165,7 @@ def test_routes_forward_other_models(monkeypatch):
 
 
 def test_chat_is_forwarded_to_the_container_serving_diffusiongemma(monkeypatch):
-    # OpenJev 1.0 in front of a DiffusionGemma container: one :8080 for both models
+    # pplx-decider-v1.3 in front of a DiffusionGemma container: one :8080 for both models
     monkeypatch.setenv("OPENJEV_MODEL_ROUTES", "openjev-0.1=http://dg:8080,diffusiongemma-26b=http://dg:8080")
     monkeypatch.setitem(encoders.ENGINES, "laya", FakeEngine)
     seen = []
@@ -599,7 +599,7 @@ def test_clef_schema_layout():
     assert schema_layout(SimpleNamespace(questions=(q,))) == [[1, [5, 9], [[10, 12], [13, 15]]]]
 
 
-# ---------------------------------------------------------------------------- OpenJev 1.0 (Decider)
+# ------------------------------------------------------------------- pplx-decider-v1.3 (Decider)
 
 class StubDeciderProtocol:
     """pplx_decider.protocol as far as DeciderEngine uses it: plan() makes one sequence per

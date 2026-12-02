@@ -1,4 +1,4 @@
-"""Lets vLLM load pplx-decider-v1.3 (OpenJev 1.0) as its D3ForSequenceClassification model.
+"""Lets vLLM load pplx-decider-v1.3 as its D3ForSequenceClassification model.
 
 vLLM 0.34 already serves this kind of checkpoint: a bare Qwen3_5Model, readout.safetensors (one
 row per answer code) and decision_config.json. It reads the readout at the last prompt token, with

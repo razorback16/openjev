@@ -357,7 +357,7 @@ async def forward(request, url, content=None):
 
 def add_chat_forward(app, routes):
     """POST /v1/chat/completions for a text model another container serves, as DiffusionGemma
-    behind OpenJev 1.0: passed through unchanged, a stream streamed as it arrives."""
+    behind pplx-decider-v1.3: passed through unchanged, a stream streamed as it arrives."""
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request):
         body = await request.body()

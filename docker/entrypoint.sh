@@ -13,7 +13,7 @@ set -euo pipefail
 if [[ -n "${OPENJEV_UPSTREAM:-}" ]]; then
   exec python -m openjev
 fi
-# Clef and OpenJev 1.0 (decider) run vLLM inside the API server, not as a second process, and
+# Clef and pplx-decider-v1.3 (decider) run vLLM inside the API server, not as a second process, and
 # d1-2B and d1-3B (d1, d1-3b) run on transformers inside it (openjev/d1.py)
 if [[ "${OPENJEV_BACKEND:-vllm}" =~ ^(clef|clef-flash|decider|d1|d1-3b)$ ]]; then
   exec python -m openjev

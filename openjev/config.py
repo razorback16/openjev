@@ -100,7 +100,7 @@ class Settings:
     clef_max_tokens: int = field(default_factory=lambda: int(_env("OPENJEV_CLEF_MAX_TOKENS", "16384")))
     clef_gpu_util: float = field(default_factory=lambda: float(_env("OPENJEV_GPU_UTIL", "0.85")))
     clef_max_num_seqs: int = field(default_factory=lambda: int(_env("OPENJEV_MAX_NUM_SEQS", "64")))
-    # OpenJev 1.0 (OPENJEV_BACKEND=decider) runs vLLM in this process too, with the same GPU_UTIL
+    # pplx-decider-v1.3 (OPENJEV_BACKEND=decider) runs vLLM in this process too, with the same GPU_UTIL
     # and MAX_NUM_SEQS. OPENJEV_DECIDER_MODEL is a Hugging Face repo or a local directory (a
     # quantization keeps the release's decision_config.json, joint_config.json and source/);
     # empty is pplx-decider-v1.3 at the revision in encoders.DECIDER_CHECKPOINTS. Perplexity
@@ -113,7 +113,7 @@ class Settings:
     # question its own sequence (Perplexity's evaluated mode). See encoders.DeciderEngine.
     decider_mode: str = field(default_factory=lambda: _env("OPENJEV_DECIDER_MODE", "isolated"))
     # A fixed KV cache per GPU, in bytes, instead of vLLM sizing it from GPU_UTIL: for a GPU shared
-    # with another server (d1 beside OpenJev 1.0 on the desktop's 3090s). Empty: vLLM sizes it.
+    # with another server (d1 beside pplx-decider-v1.3 on two RTX 3090s). Empty: vLLM sizes it.
     kv_cache_bytes: int | None = field(default_factory=lambda: int(_env("OPENJEV_KV_CACHE_BYTES", "0")) or None)
     # NCCL for all of tensor parallelism's all-reduces. vLLM's custom all-reduce only takes small
     # messages (a long prefill's go to NCCL anyway) and can't run with expandable_segments:True,

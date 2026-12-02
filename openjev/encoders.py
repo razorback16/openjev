@@ -585,13 +585,13 @@ def decider_protocol(model_dir):
 
 
 class DeciderEngine(ClefEngine):
-    """OpenJev 1.0: Perplexity's pplx-decider-v1.3 on vLLM in this process, as vLLM's
+    """Perplexity's pplx-decider-v1.3 on vLLM in this process, as vLLM's
     D3ForSequenceClassification (openjev.decider_plugin). OPENJEV_DECIDER_MODE picks Perplexity's
     question layout:
 
     - isolated (default), their training layout: one sequence, the state read once for all the
       questions (openjev.decider_isolated). N questions cost about one read instead of N (2-8x
-      faster on the desktop's 3090s); the state attends to every question, so about 2-4% of
+      faster on two RTX 3090s); the state attends to every question, so about 2-4% of
       multi-question top answers differ from separate mode. One question is the same in both.
     - separate, the one their scores were measured in: every question is its own sequence (the
       images, the state, then that question), so an answer never depends on the other
