@@ -4,6 +4,9 @@ logs/
 dl.log
 # local checkpoints (OPENJEV_MODELS_DIR, mounted at run time, never built in)
 models/
+# local data and git worktrees (tens of GB, never built in)
+data/
+.worktrees/
 tests/
 **/__pycache__/
 *.egg-info/
