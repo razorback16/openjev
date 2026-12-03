@@ -1,6 +1,6 @@
 # Changelog
 
-## 1.0.0 (2026-11-30)
+## 1.0.0 (2026-12-03)
 
 OpenJev 1.0's two top models are Perplexity's pplx-decider-v1.3, new, and DiffusionGemma, both in
 the `openjev` 1.0.0 image; Liquid AI's d1-2B is new in `openjev-d1` 1.0.0. A 0.7 setup moves up
