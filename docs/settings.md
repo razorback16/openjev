@@ -10,6 +10,8 @@ that backend's section: [pplx-decider-v1.3](pplx-decider.md#settings), [d1](d1.m
 |---|---|---|
 | `OPENJEV_BACKEND` | `vllm` (each image sets its own) | `decider` for [pplx-decider-v1.3](pplx-decider.md), `d1` (or `d1-2b`) for d1-2B, `d1-3b` for d1-3B; `diffusiongemma` (or `vllm`) for DiffusionGemma on vLLM, `mlx` to run it in-process on Apple silicon. `laya` or `verdict` for a [small encoder model](other-models.md#laya-and-verdict), `clm` for [CLM](other-models.md#clm), `jevk5` for [JevK5](other-models.md#jevk5), `clef` or `clef-flash` for [Clef](other-models.md#clef) |
 | `OPENJEV_DEVICE` | unset | where an in-process model runs: `cuda`, `cpu`, or GPUs such as `cuda:1` (two, such as `cuda:0,cuda:1`, split d1-2B). Unset uses CUDA when a GPU is present. `pplx-decider-v1.3` ignores it |
+| `OPENJEV_HARDWARE` | none (compose) | `docker-compose.yml` only: the folder in `docker/hardware` whose settings files (one per model, `<model>.env`) the containers use: `rtx3090x2`, `rtx4090x2`, `rtxpro6000`, or one 24 GB GPU, `rtx3090` or `rtx4090` |
+| `OPENJEV_SOLO` | `pplx-decider-v1.3` | `docker-compose.yml` only: the model the `solo` service runs alone, `pplx-decider-v1.3` or `diffusiongemma-26b`. The way to run `rtx3090` and `rtx4090` |
 | `OPENJEV_MODEL_ROUTES` | unset | `name=url,...`: other OpenJev servers. A request for one of these model names goes to that server unchanged. |
 | `OPENJEV_FORWARD_TIMEOUT` | `300` | seconds before a request forwarded to another OpenJev server is a 503 |
 | `OPENJEV_UPSTREAM` | unset | external vLLM server URL. When set, the container does not start its own |

@@ -87,7 +87,8 @@ docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 \
   -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.0
 ```
 
-or on one at 32,768:
+or on one at 32,768 (with compose: `OPENJEV_HARDWARE=rtx3090 OPENJEV_SOLO=diffusiongemma-26b docker
+compose up -d solo`, or `rtx4090`):
 
 ```bash
 docker run -d --gpus device=0 --ipc=host -p 127.0.0.1:8080:8080 \

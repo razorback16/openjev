@@ -13,11 +13,12 @@ each model:
 | `rtx3090x2` | 2x RTX 3090 (24 GB) | int4 (W4A16 GPTQ) checkpoint on GPU 0, 32,768 tokens | on GPU 1, 32,768 tokens |
 | `rtx4090x2` | 2x RTX 4090 (24 GB) | the same as the 3090s (not measured) | the same as the 3090s |
 | `rtxpro6000` | 1x RTX PRO 6000 Blackwell (96 GB) | FP8 checkpoint, half the GPU | beside it, 65,536 tokens |
+| `rtx3090`, `rtx4090` | 1x RTX 3090 or 4090 (24 GB) | int4 checkpoint, alone: `docker compose up -d solo` | or this one alone: `OPENJEV_SOLO=diffusiongemma-26b` |
 
 pplx-decider-v1.3's bf16 weights (49 GiB) do not fit a 24 GB GPU, and vLLM has no int8 kernels
 on Blackwell workstation GPUs (sm_120). So OpenJev 1.0 serves a quantization made for each.
 
-On **one 24 GB GPU** (`rtx3090x2`, `rtx4090x2`) it serves
+On **one 24 GB GPU** (`rtx3090x2`, `rtx4090x2`, and alone with `rtx3090`, `rtx4090`) it serves
 [razorback16/pplx-decider-v1.3-W4A16-GPTQ](https://huggingface.co/razorback16/pplx-decider-v1.3-W4A16-GPTQ): int4
 weights made with GPTQ on Decider's own prompts (15 GiB), at the full 32,768 tokens, downloaded on first start.
 On an RTX 3090 it reads about half as fast as int8 over two GPUs (1k-token state: 717 ms against 323 ms) and

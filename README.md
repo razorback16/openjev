@@ -22,7 +22,7 @@ and Google's DiffusionGemma:
 
 | Model id | Model | Size | Reads | GPU memory |
 |---|---|---|---|---|
-| `pplx-decider-v1.3` (`openjev-latest`) | [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) by Perplexity | 27B | text and images, 32,768 tokens | one 24 GB GPU (int4), two (int8) or one 96 GB GPU (FP8) |
+| `pplx-decider-v1.3` | [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3) by Perplexity | 27B | text and images, 32,768 tokens | one 24 GB GPU (int4), two (int8) or one 96 GB GPU (FP8) |
 | `diffusiongemma-26b` | [DiffusionGemma 26B-A4B](https://huggingface.co/google/diffusiongemma-26B-A4B-it) by Google, [NVFP4 weights](https://huggingface.co/nvidia/diffusiongemma-26B-A4B-it-NVFP4) | 26B, 4B active | text and images, 65,536 tokens; also writes text | one 24 GB GPU (32,768 tokens) or two; or a Mac with MLX |
 
 It also runs these:
@@ -209,7 +209,7 @@ requests to the other, text generation included. Pick your GPUs' settings with `
 
 ```bash
 git clone https://github.com/razorback16/openjev && cd openjev
-OPENJEV_HARDWARE=rtx3090x2 docker compose up -d     # or rtx4090x2, rtxpro6000
+OPENJEV_HARDWARE=rtx3090x2 docker compose up -d     # or rtx4090x2, rtxpro6000; one GPU: below
 curl localhost:8080/v1/models
 ```
 
@@ -218,6 +218,19 @@ curl localhost:8080/v1/models
 | `rtx3090x2` | 2x RTX 3090 (24 GB) | int4 (W4A16 GPTQ) checkpoint on GPU 0, 32,768 tokens | on GPU 1, 32,768 tokens |
 | `rtx4090x2` | 2x RTX 4090 (24 GB) | the same (not measured) | the same |
 | `rtxpro6000` | 1x RTX PRO 6000 Blackwell (96 GB) | FP8 checkpoint | beside it, 65,536 tokens |
+| `rtx3090` | 1x RTX 3090 (24 GB) | int4 checkpoint, 32,768 tokens, alone | or this one alone, 32,768 tokens |
+| `rtx4090` | 1x RTX 4090 (24 GB) | the same (not measured) | the same |
+
+One 24 GB GPU holds one of the two models. Run it with the `solo` service, which serves `:8080`
+itself, and pick the model with `OPENJEV_SOLO` (`pplx-decider-v1.3`, the default, or
+`diffusiongemma-26b`):
+
+```bash
+OPENJEV_HARDWARE=rtx3090 docker compose up -d solo                                  # pplx-decider-v1.3
+OPENJEV_HARDWARE=rtx3090 OPENJEV_SOLO=diffusiongemma-26b docker compose up -d solo  # DiffusionGemma
+```
+
+A plain `docker compose up -d` with `rtx3090` or `rtx4090` stops with a message that says so.
 
 The int4 checkpoint downloads from [Hugging Face](https://huggingface.co/razorback16/pplx-decider-v1.3-W4A16-GPTQ)
 on first start; the FP8 one you make once with [`scripts/decider`](scripts/decider/README.md). A model

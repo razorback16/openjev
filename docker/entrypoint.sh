@@ -5,6 +5,14 @@
 # OPENJEV_BACKEND=clm (docker/Dockerfile.clm) serves Qwen3-8B as CLM's embedder instead of DiffusionGemma,
 # and OPENJEV_BACKEND=jevk5 (docker/Dockerfile.jevk5) serves JevK5.
 set -euo pipefail
+# A one-GPU preset (docker/hardware/rtx3090, rtx4090) holds one model, so compose's two paired
+# services would not both fit: they stop here, and the solo service runs the model instead.
+if [[ "${OPENJEV_ONE_MODEL:-}" == 1 && "${OPENJEV_PAIRED:-}" == 1 ]]; then
+  echo "openjev: one model fits this GPU, so this preset runs it alone: docker compose down, then" >&2
+  echo "openjev:   OPENJEV_HARDWARE=<the same> docker compose up -d solo" >&2
+  echo "openjev: for pplx-decider-v1.3, or with OPENJEV_SOLO=diffusiongemma-26b for DiffusionGemma." >&2
+  exit 1
+fi
 # OPENJEV_BACKEND=diffusiongemma names DiffusionGemma; vllm, its 0.7 name, still works
 [[ "${OPENJEV_BACKEND:-}" == diffusiongemma ]] && export OPENJEV_BACKEND=vllm
 # d1-2b names d1-2B, whose backend is d1

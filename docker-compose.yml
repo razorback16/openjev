@@ -6,7 +6,10 @@
 #
 #   OPENJEV_HARDWARE=rtx3090x2 docker compose up -d     # or rtx4090x2, rtxpro6000
 #
-# rtx3090x2 and rtx4090x2 put one model on each GPU; rtxpro6000 puts both on the one GPU.
+# rtx3090x2 and rtx4090x2 put one model on each GPU; rtxpro6000 puts both on the one GPU. On one
+# 24 GB GPU (rtx3090, rtx4090) one model runs alone, in the solo service (below):
+#
+#   OPENJEV_HARDWARE=rtx3090 docker compose up -d solo   # OPENJEV_SOLO=diffusiongemma-26b for DiffusionGemma
 # OPENJEV_DECIDER_MODE=separate reads every question on its own (Perplexity's evaluated mode)
 # instead of the state once for all of them (isolated, the default). A local checkpoint (the
 # RTX PRO 6000's FP8) is a directory under OPENJEV_MODELS_DIR, mounted at /models.
@@ -37,8 +40,9 @@ services:
   decider:
     build: {context: ., dockerfile: docker/Dockerfile}
     image: razorback16/openjev:1.0.0
-    env_file: docker/hardware/${OPENJEV_HARDWARE:?set OPENJEV_HARDWARE to rtx3090x2, rtx4090x2 or rtxpro6000}/decider.env
+    env_file: docker/hardware/${OPENJEV_HARDWARE:?set OPENJEV_HARDWARE to rtx3090x2, rtx4090x2, rtxpro6000, rtx3090 or rtx4090}/pplx-decider-v1.3.env
     environment:
+      OPENJEV_PAIRED: "1"   # one-GPU presets refuse this service; they run solo (below)
       OPENJEV_DECIDER_MODE: ${OPENJEV_DECIDER_MODE:-isolated}
       OPENJEV_MODEL_ROUTES: diffusiongemma-26b=http://diffusiongemma:8080,openjev-0.1=http://diffusiongemma:8080${OPENJEV_OTHER_ROUTES:+,${OPENJEV_OTHER_ROUTES}}
       OPENJEV_API_KEY: ${OPENJEV_API_KEY:-}
@@ -57,8 +61,9 @@ services:
   diffusiongemma:
     build: {context: ., dockerfile: docker/Dockerfile, target: diffusiongemma}
     image: razorback16/openjev-diffusiongemma:1.0.0
-    env_file: docker/hardware/${OPENJEV_HARDWARE:?set OPENJEV_HARDWARE}/diffusiongemma.env
+    env_file: docker/hardware/${OPENJEV_HARDWARE:?set OPENJEV_HARDWARE}/diffusiongemma-26b.env
     environment:
+      OPENJEV_PAIRED: "1"
       OPENJEV_API_KEY: ${OPENJEV_API_KEY:-}
       OPENJEV_ORIGIN_SECRET: ${OPENJEV_ORIGIN_SECRET:-}
       HF_TOKEN: ${HF_TOKEN:-}
@@ -70,6 +75,34 @@ services:
     # on a shared GPU, vLLM must not measure free memory while the decider loads
     depends_on:
       decider: {condition: service_healthy}
+    deploy: *gpu
+    restart: unless-stopped
+
+  # One model alone, serving :8080 itself: OPENJEV_SOLO=pplx-decider-v1.3 (the default) or
+  # diffusiongemma-26b picks the settings file docker/hardware/<hardware>/<model>.env. The way to
+  # run OPENJEV_HARDWARE=rtx3090 or rtx4090 (one 24 GB GPU); on the other presets it runs that
+  # model alone on its GPU from the pair:
+  #   OPENJEV_HARDWARE=rtx3090 OPENJEV_SOLO=diffusiongemma-26b docker compose up -d solo
+  # A profile, so a plain `up` never starts it; naming it on the command line starts it alone.
+  solo:
+    build: {context: ., dockerfile: docker/Dockerfile}
+    image: razorback16/openjev:1.0.0
+    profiles: [solo]
+    env_file: docker/hardware/${OPENJEV_HARDWARE:?set OPENJEV_HARDWARE}/${OPENJEV_SOLO:-pplx-decider-v1.3}.env
+    environment:
+      OPENJEV_DECIDER_MODE: ${OPENJEV_DECIDER_MODE:-isolated}
+      OPENJEV_MODEL_ROUTES: ${OPENJEV_OTHER_ROUTES:-}
+      OPENJEV_API_KEY: ${OPENJEV_API_KEY:-}
+      OPENJEV_ORIGIN_SECRET: ${OPENJEV_ORIGIN_SECRET:-}
+      HF_TOKEN: ${HF_TOKEN:-}
+    volumes:
+      - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
+      - ${OPENJEV_MODELS_DIR:-./models}:/models:ro
+      - vllm-cache:/root/.cache/vllm
+      - flashinfer-cache:/root/.cache/flashinfer
+    ports:
+      - "${OPENJEV_BIND:-127.0.0.1}:8080:8080"
+    ipc: host
     deploy: *gpu
     restart: unless-stopped
 

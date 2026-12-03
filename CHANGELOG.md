@@ -38,8 +38,10 @@ as compose profiles beside the top two.
 - One `docker-compose.yml`: pplx-decider-v1.3 and DiffusionGemma, each in its own container, with
   the decider container serving `:8080` and passing DiffusionGemma's requests (`/v1/chat/completions`
   included) to the other. `OPENJEV_HARDWARE` picks a folder in `docker/hardware` with a settings file
-  for each model: `rtx3090x2` and `rtx4090x2` run one model on each GPU, `rtxpro6000` both on the one
-  GPU. The other models (d1, Laya, Verdict, CLM, JevK5, Clef) are profiles of the same compose,
+  for each model (`<model>.env`): `rtx3090x2` and `rtx4090x2` run one model on each GPU, `rtxpro6000`
+  both on the one GPU. On one 24 GB GPU, `rtx3090` and `rtx4090` run either model alone in the
+  `solo` service (`OPENJEV_SOLO=pplx-decider-v1.3` or `diffusiongemma-26b`); the paired services
+  refuse to start there with a message that says so. The other models (d1, Laya, Verdict, CLM, JevK5, Clef) are profiles of the same compose,
   passed on by the decider container through `OPENJEV_OTHER_ROUTES`.
 - pplx-decider-v1.3 on one 24 GB GPU at the full 32,768 tokens:
   [razorback16/pplx-decider-v1.3-W4A16-GPTQ](https://huggingface.co/razorback16/pplx-decider-v1.3-W4A16-GPTQ),
