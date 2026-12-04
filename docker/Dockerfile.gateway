@@ -1,0 +1,18 @@
+# OpenJev's gateway: no model and no GPU, only the one address in front of the model containers
+# docker-compose.yml runs (openjev/gateway.py). It finds which of them are up and what each serves.
+#   docker build -f docker/Dockerfile.gateway -t razorback16/openjev-gateway:1.0.0 .
+FROM python:3.12-slim
+
+RUN pip install --no-cache-dir "fastapi>=0.115" "uvicorn[standard]>=0.30" "httpx>=0.27" "pydantic>=2"
+
+WORKDIR /app
+COPY pyproject.toml README.md ./
+COPY openjev ./openjev
+# the API server only: the models' libraries (transformers, torch) are the model containers'
+RUN pip install --no-cache-dir --no-deps .
+
+ENV OPENJEV_BACKEND=gateway OPENJEV_HOST=0.0.0.0 OPENJEV_PORT=8080
+EXPOSE 8080
+HEALTHCHECK --interval=10s --timeout=3s --start-period=10s \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=2)" || exit 1
+CMD ["python", "-m", "openjev"]

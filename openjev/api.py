@@ -10,6 +10,8 @@ POST /v1/chat/completions (openjev.chat) serves ordinary text generation.
 OPENJEV_BACKEND picks what answers: DiffusionGemma through vLLM or MLX, or one
 of the small encoder models (openjev.encoders). A request for a model listed in
 OPENJEV_MODEL_ROUTES is passed through to the OpenJev container serving it.
+OPENJEV_BACKEND=gateway serves no model and passes every request on, to the
+container it found serving that model (openjev.gateway).
 """
 import asyncio
 import base64
@@ -33,7 +35,7 @@ from . import __version__
 from starlette.background import BackgroundTask
 
 from .chat import MODEL_NAMES as CHAT_MODELS, Generator, MlxGenerator, add_chat_routes, oai_error
-from .config import ENCODER_MODELS, MODELS, OLD_NAMES, Settings, served_models
+from .config import ENCODER_MODELS, GEN_MODEL, MODELS, OLD_NAMES, Settings, served_models
 from .decisions import DecisionRequest, oai_error_body, param_of, to_decision, to_systemone
 from .engine import Engine, Overloaded, SchemaError, Upstream, model_ns
 
@@ -161,11 +163,12 @@ def semantic_error(loc, msg, request=None):
 
 def create_app(settings=None, tokenizer=None):
     settings = settings or Settings()
-    if settings.backend not in ("vllm", "mlx", *ENCODER_MODELS):
-        raise ValueError(f"unknown backend {settings.backend!r}; use one of vllm, mlx, {', '.join(ENCODER_MODELS)}")
+    if settings.backend not in ("vllm", "mlx", "gateway", *ENCODER_MODELS):
+        raise ValueError(f"unknown backend {settings.backend!r}; use one of vllm, mlx, gateway, {', '.join(ENCODER_MODELS)}")
     mlx = settings.backend == "mlx"
+    gateway = settings.backend == "gateway"
     encoder = settings.backend in ENCODER_MODELS
-    model_version, model_names, own_models = served_models(settings.backend)
+    model_version, model_names, own_models = (None, set(), []) if gateway else served_models(settings.backend)
     known = {m["name"]: m for m in [*MODELS, *ENCODER_MODELS.values()]}
     models_list = own_models + [known.get(name, {"name": name, "description": "", "release_date": ""})
                                 for name in settings.model_routes if name not in model_names and name not in OLD_NAMES]
@@ -173,6 +176,14 @@ def create_app(settings=None, tokenizer=None):
     @asynccontextmanager
     async def lifespan(app):
         app.state.routes = httpx.AsyncClient(timeout=httpx.Timeout(settings.forward_timeout, connect=5.0))
+        if gateway:
+            from .gateway import Directory
+            app.state.directory = Directory(settings, lambda: app.state.routes)
+            app.state.directory_task = asyncio.create_task(app.state.directory.run())
+            yield
+            app.state.directory_task.cancel()
+            await app.state.routes.aclose()
+            return
         if encoder:
             from .encoders import ENGINES
             app.state.engine = ENGINES[settings.backend](settings)
@@ -250,20 +261,36 @@ def create_app(settings=None, tokenizer=None):
         llm = getattr(getattr(request.app.state, "engine", None), "engine", None)
         dead = getattr(llm, "errored", False)
         body = {"status": "engine_dead" if dead else "ok"}
-        if routes and settings.model_routes:
-            body["routes"] = await route_health(request.app.state.routes, settings.model_routes)
+        table = request.app.state.directory.routes() if gateway else settings.model_routes
+        if routes and table:
+            body["routes"] = await route_health(request.app.state.routes, table)
         return JSONResponse(body, status_code=503) if dead else body
 
     @app.get("/v1/models")
-    async def models():
+    async def models(request: Request):
+        if gateway:
+            return {"models": request.app.state.directory.listing(known)}
         return {"models": models_list}
+
+    def route(request, model):
+        """(url, the name to send) for a model another container serves, else None. The name is
+        None when the request is passed on unchanged."""
+        if gateway:
+            return request.app.state.directory.resolve(model)
+        if model in settings.model_routes and model not in model_names:
+            return settings.model_routes[model], None
+        return None
 
     async def answer(req: SystemOneRequest, request: Request, body=None):
         """Answer a Jev request: its response body, or an error response in Jev's shapes.
         /v1/systemone sends either as is; /v1/decisions translates both, and passes the
         Jev ``body`` a routed model's container is sent in place of its own."""
-        if req.model in settings.model_routes and req.model not in model_names:
-            return await forward(request, settings.model_routes[req.model], body)
+        if (to := route(request, req.model)) is not None:
+            return await forward(request, to[0], body, model=to[1])
+        if gateway:
+            names = list(request.app.state.directory.routes())
+            return error(400, "api_usage_error", f"Unknown model: {req.model}. This server runs "
+                         + (", ".join(names) if names else "no model yet; the models may still be starting") + ".")
         if req.model not in model_names:
             # Jev's shape for a model it doesn't serve
             return error(400, "api_usage_error", f"Unknown model: {req.model}")
@@ -328,10 +355,16 @@ def create_app(settings=None, tokenizer=None):
         keep = {h: result.headers[h] for h in ("retry-after",) if h in result.headers}
         return JSONResponse(oai_error_body(result.status_code, payload), status_code=result.status_code, headers=keep)
 
-    if not encoder:
-        add_chat_routes(app)
-    elif chat_routes := {m: url for m, url in settings.model_routes.items() if m in CHAT_MODELS}:
+    if gateway:
+        def chat_routes(request):
+            # text generation is DiffusionGemma's, under the names its container's chat answers to
+            to = request.app.state.directory.resolve(GEN_MODEL)
+            return {m: to[0] for m in CHAT_MODELS} if to else {}
         add_chat_forward(app, chat_routes)
+    elif not encoder:
+        add_chat_routes(app)
+    elif static := {m: url for m, url in settings.model_routes.items() if m in CHAT_MODELS}:
+        add_chat_forward(app, lambda request: static)
 
     return app
 
@@ -367,11 +400,16 @@ async def route_health(client, routes):
     return {model: results[url] for model, url in routes.items()}
 
 
-async def forward(request, url, content=None):
+async def forward(request, url, content=None, model=None):
     """Pass a request through to the container serving its model, and its answer back
     unchanged: that container applies the same contract and its own auth. ``content``
-    replaces the body, for a request that arrived in another API's words."""
+    replaces the body, for a request that arrived in another API's words; ``model`` replaces
+    its model, for a name only the gateway knows (an alias, an old name)."""
     headers = {h: request.headers[h] for h in FORWARD_HEADERS if h in request.headers}
+    if model is not None:
+        body = json.loads(content or await request.body())
+        if body.get("model") != model:
+            content = json.dumps({**body, "model": model}).encode()
     if content is not None:
         headers["content-type"] = "application/json"
     started = time.perf_counter_ns()
@@ -389,9 +427,10 @@ async def forward(request, url, content=None):
     return Response(r.content, status_code=r.status_code, headers=keep)
 
 
-def add_chat_forward(app, routes):
+def add_chat_forward(app, chat_routes):
     """POST /v1/chat/completions for a text model another container serves, as DiffusionGemma
-    behind pplx-decider-v1.3: passed through unchanged, a stream streamed as it arrives."""
+    behind pplx-decider-v1.3 or the gateway: passed through unchanged, a stream streamed as it
+    arrives. ``chat_routes(request)`` is {model name: container url}."""
     @app.post("/v1/chat/completions")
     async def chat_completions(request: Request):
         body = await request.body()
@@ -399,8 +438,10 @@ def add_chat_forward(app, routes):
             model = json.loads(body).get("model")
         except (ValueError, AttributeError):
             return oai_error(400, "The request body is not valid JSON.")
+        routes = chat_routes(request)
         if model not in routes:
-            return oai_error(404, f"Model {model!r} not found. Available: {', '.join(routes)}.", code="model_not_found")
+            return oai_error(404, f"Model {model!r} not found. Available: {', '.join(routes) or 'none'}.",
+                             code="model_not_found")
         headers = {h: request.headers[h] for h in FORWARD_HEADERS if h in request.headers}
         client = request.app.state.routes
         try:

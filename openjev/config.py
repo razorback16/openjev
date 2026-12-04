@@ -138,6 +138,13 @@ class Settings:
     # Other System One models served by other OpenJev containers: "name=url,name=url".
     # A request for one of them is passed through unchanged, so one origin serves all.
     model_routes: dict = field(default_factory=lambda: parse_routes(_env("OPENJEV_MODEL_ROUTES", "")))
+    # The gateway (OPENJEV_BACKEND=gateway, openjev.gateway): the model containers it may find,
+    # "url,url"; how often it asks each what it serves, in seconds; the model openjev-latest names
+    # (empty: pplx-decider-v1.3, else diffusiongemma-26b, else the first found).
+    gateway_backends: tuple = field(default_factory=lambda: tuple(
+        u.strip().rstrip("/") for u in _env("OPENJEV_GATEWAY_BACKENDS", "").split(",") if u.strip()))
+    gateway_refresh: float = field(default_factory=lambda: float(_env("OPENJEV_GATEWAY_REFRESH", "5")))
+    default_model: str = field(default_factory=lambda: _env("OPENJEV_DEFAULT_MODEL", ""))
 
     def __post_init__(self):
         """Refuse values a bad environment would otherwise turn into 500s or hangs:
@@ -146,7 +153,7 @@ class Settings:
         positive = ("canvas", "canvas_step", "max_inflight", "max_questions", "max_body_bytes",
                     "max_image_bytes", "gen_max_inflight", "gen_max_tokens", "mlx_max_prompt",
                     "encoder_batch", "clm_workers", "jevk5_workers", "clef_max_tokens", "clef_max_num_seqs", "decider_max_tokens",
-                    "d1_batch_tokens", "d1_workers", "tensor_parallel", "forward_timeout")
+                    "d1_batch_tokens", "d1_workers", "tensor_parallel", "forward_timeout", "gateway_refresh")
         for name in positive:
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1, got {getattr(self, name)!r} "
