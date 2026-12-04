@@ -8,13 +8,11 @@ Apache-2.0; 26B parameters with 4B active) is one of OpenJev 1.0's two top model
 `/v1/chat/completions`. The settings every backend shares are in [settings.md](settings.md).
 
 It runs from OpenJev 1.0's vLLM image, `razorback16/openjev:1.0.0` with
-`OPENJEV_BACKEND=diffusiongemma`, also tagged `razorback16/openjev-diffusiongemma:1.0.0`. OpenJev 1.0's compose runs it beside
-`pplx-decider-v1.3`, and one `:8080` serves both: on two 24 GB GPUs one model on each, on one RTX
-PRO 6000 both on the one GPU ([Run it](../README.md#run-it)):
-
-```bash
-OPENJEV_HARDWARE=rtx3090x2 docker compose up -d     # or rtx4090x2, rtxpro6000
-```
+`OPENJEV_BACKEND=diffusiongemma`, also tagged `razorback16/openjev-diffusiongemma:1.0.0`. In OpenJev's
+compose it is the `diffusiongemma` profile, on the GPU `DIFFUSIONGEMMA_GPU` names, and the gateway's
+`:8080` serves it beside the other models ([Run it](../README.md#run-it)). It takes its settings
+from that GPU when it starts: on a 24 GB GPU 32,768 tokens and the whole GPU, on 64 GiB and up
+65,536 tokens in 0.35 of 96 GB, beside pplx-decider-v1.3.
 
 Alone, it runs with `docker run` on one or two 24 GB GPUs or one large GPU ([NVIDIA GPU](#nvidia-gpu)).
 
@@ -71,10 +69,11 @@ DiffusionGemma has two backends that serve the same API. Select one by hardware:
 
 ## NVIDIA GPU
 
-On one GPU with more than 24 GB, such as an RTX PRO 6000 Blackwell (sm_120):
+On one GPU with more than 24 GB, such as an RTX PRO 6000 Blackwell (sm_120). On 64 GiB and up it
+takes 0.35 of the GPU unless told otherwise, to leave room for other models; alone, give it 0.9:
 
 ```bash
-docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 \
+docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 -e OPENJEV_GPU_UTIL=0.9 \
   -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.0
 ```
 
@@ -87,12 +86,12 @@ docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 \
   -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.0
 ```
 
-or on one at 32,768 (with compose: `OPENJEV_HARDWARE=rtx3090 OPENJEV_SOLO=diffusiongemma-26b docker
-compose up -d solo`, or `rtx4090`):
+or on one at 32,768 (with compose: `COMPOSE_PROFILES=diffusiongemma`). On a GPU under 64 GiB the
+container sets `OPENJEV_PROMPT_LOGPROB_CHUNK=256`, `OPENJEV_MAX_MODEL_LEN=32768` and
+`OPENJEV_GPU_UTIL=0.93` itself:
 
 ```bash
 docker run -d --gpus device=0 --ipc=host -p 127.0.0.1:8080:8080 \
-  -e OPENJEV_PROMPT_LOGPROB_CHUNK=256 -e OPENJEV_MAX_MODEL_LEN=32768 -e OPENJEV_GPU_UTIL=0.93 \
   -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.0
 ```
 

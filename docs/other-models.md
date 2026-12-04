@@ -5,28 +5,30 @@ The models OpenJev served before 1.0, still supported from their images (OpenJev
 [d1-2B and d1-3B](d1.md) run from OpenJev 1.0's d1 image.
 The settings every backend shares are in [settings.md](settings.md).
 
-In OpenJev 1.0's compose each is a profile of the same name: its own container beside the two
-top models, whose `decider` container passes its requests on. Name the profile and add the
-model's route to `OPENJEV_OTHER_ROUTES`:
+In OpenJev's compose each is a profile of the same name, its own container on the GPU
+`<PROFILE>_GPU` names, behind the gateway's `:8080` ([Run it](../README.md#run-it)). Add the profile
+to `COMPOSE_PROFILES` in `.env`:
 
 ```bash
 git clone https://github.com/razorback16/openjev && cd openjev
-OPENJEV_OTHER_ROUTES=laya-1.0=http://laya:8080,verdict-1.4=http://verdict:8080 \
-  OPENJEV_HARDWARE=rtxpro6000 docker compose --profile laya --profile verdict up -d
+echo COMPOSE_PROFILES=decider,diffusiongemma,laya,verdict > .env   # an RTX PRO 6000
+docker compose up -d
 curl localhost:8080/v1/models
 ```
 
-| Profile | Route | GPU memory |
+| Profile | Model | GPU memory |
 |---|---|---|
-| `d1` | `d1-2b=http://d1:8080` (or `d1-3b=`, with `OPENJEV_D1=d1-3b`) | 5.4 GB (9.2 GB) |
-| `laya` | `laya-1.0=http://laya:8080` | 2.5 GB |
-| `verdict` | `verdict-1.4=http://verdict:8080` | 1.2 GB |
-| `clm` | `clm-v0.1=http://clm:8080` | about 12 GB, `OPENJEV_CLM_GPU_UTIL` (default 0.12) |
-| `jevk5` | `jevk5-0.3=http://jevk5:8080` | about 12 GB, `OPENJEV_JEVK5_GPU_UTIL` (default 0.12) |
-| `clef` | `clef-flash-1.0=http://clef:8080` (or `clef-1.0=`, with `OPENJEV_CLEF_BACKEND=clef`) | Blackwell, `OPENJEV_CLEF_GPU_UTIL` (default 0.15) |
+| `d1` | `d1-2b` (or `d1-3b`, with `OPENJEV_D1=d1-3b`) | 5.4 GB (9.2 GB) |
+| `laya` | `laya-1.0` | 2.5 GB |
+| `verdict` | `verdict-1.4` | 1.2 GB |
+| `clm` | `clm-v0.1` | about 12 GB, `OPENJEV_CLM_GPU_UTIL` (default 0.12) |
+| `jevk5` | `jevk5-0.3` | about 12 GB, `OPENJEV_JEVK5_GPU_UTIL` (default 0.12) |
+| `clef` | `clef-flash-1.0` (or `clef-1.0`, with `OPENJEV_CLEF_BACKEND=clef`) | Blackwell, `OPENJEV_CLEF_GPU_UTIL` (default 0.15) |
 
-On an RTX PRO 6000 the top models leave about 14 GB. On 24 GB GPUs they leave none, so run these
-on their own there: each image serves `:8080` itself (the `docker run` lines below).
+On an RTX PRO 6000 the top models leave about 14 GB. On 24 GB GPUs they leave none, so give these a
+GPU of their own there (`LAYA_GPU=1`, say), or run them alone: each image serves `:8080` itself
+(the `docker run` lines below). Their memory share is set by hand, since their 0.7 images predate
+the settings OpenJev 1.0's containers take from their GPU.
 
 Compose pulls their images. To build them, build the torch 2.13 base first. They share its CUDA,
 Python and PyTorch layers (about 8.7 GB on disk). Tag each image as compose names it, so compose
@@ -65,10 +67,10 @@ so an answer is still a distribution over your options.
   count.
 
 Each model runs in its own container (`OPENJEV_BACKEND=laya` or `verdict`): in compose, the `laya`
-and `verdict` profiles. The `decider` container sends their requests to them (their routes in
-`OPENJEV_OTHER_ROUTES`), so `:8080` serves them beside the two top models. `/v1/models` lists a
-routed model even when its container is stopped. A request for it then gets a 503. On a GPU both
-models use bf16 weights and need about 3.7 GB together, which the `rtxpro6000` settings leave free.
+and `verdict` profiles, behind the gateway's `:8080` beside the other models. `/v1/models` lists
+them while their containers are up; a request for one whose container has stopped gets a 503. On
+a GPU both models use bf16 weights and need about 3.7 GB together, which the two top models leave
+free on an RTX PRO 6000.
 
 Measured on an RTX PRO 6000 with 16 questions per request. GPU memory is the `nvidia-smi` value,
 CUDA context included. A short state is about 50 tokens. A full state fills the model's limit.
@@ -136,7 +138,7 @@ docker run -d --gpus all --ipc host -p 127.0.0.1:8083:8080 \
   -v ~/.cache/huggingface:/root/.cache/huggingface openjev-clm
 ```
 
-In compose: `--profile clm` and the route `clm-v0.1=http://clm:8080`. CLM runs its own vLLM;
+In compose: the `clm` profile. CLM runs its own vLLM;
 `OPENJEV_CLM_GPU_UTIL` (default 0.12) is its share of the GPU.
 
 The default weights are [Qwen/Qwen3-8B-FP8](https://huggingface.co/Qwen/Qwen3-8B-FP8). On an
@@ -194,7 +196,7 @@ docker run -d --gpus all --ipc host -p 127.0.0.1:8084:8080 \
   -v ~/.cache/huggingface:/root/.cache/huggingface openjev-jevk5
 ```
 
-In compose: `--profile jevk5` and the route `jevk5-0.3=http://jevk5:8080`. `OPENJEV_JEVK5_GPU_UTIL`
+In compose: the `jevk5` profile. `OPENJEV_JEVK5_GPU_UTIL`
 (default 0.12) is its share of the GPU.
 
 On JevBench's 231 public items, OpenJev and JevK5's own published v0.3 run gave the same input
@@ -266,7 +268,7 @@ docker run -d --gpus all --ipc host -p 127.0.0.1:8085:8080 \
   -v ~/.cache/huggingface:/root/.cache/huggingface openjev-clef
 ```
 
-In compose: `--profile clef` and the route `clef-flash-1.0=http://clef:8080`. `OPENJEV_CLEF_GPU_UTIL`
+In compose: the `clef` profile. `OPENJEV_CLEF_GPU_UTIL`
 (default 0.15) is its share of the GPU; `OPENJEV_CLEF_BACKEND=clef` serves the 27B instead.
 
 | Variable | Default | Meaning |

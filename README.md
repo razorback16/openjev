@@ -203,48 +203,47 @@ d.answers[0].probability  # P(yes)
 
 ## Run it
 
-OpenJev 1.0's compose runs its two top models in their own containers from one vLLM image:
-pplx-decider-v1.3 and DiffusionGemma. The decider container serves `:8080` and passes DiffusionGemma's
-requests to the other, text generation included. Pick your GPUs' settings with `OPENJEV_HARDWARE`:
+Each model runs in its own container on the GPU you give it, behind one address. Say which models
+and which GPUs in a `.env` file, then start them:
 
 ```bash
 git clone https://github.com/razorback16/openjev && cd openjev
-OPENJEV_HARDWARE=rtx3090x2 docker compose up -d     # or rtx4090x2, rtxpro6000; one GPU: below
+cat > .env <<'END'
+COMPOSE_PROFILES=decider,diffusiongemma
+DECIDER_GPU=0
+DIFFUSIONGEMMA_GPU=1
+END
+docker compose up -d
 curl localhost:8080/v1/models
 ```
 
-| `OPENJEV_HARDWARE` | GPUs | `pplx-decider-v1.3` | `diffusiongemma-26b` |
-|---|---|---|---|
-| `rtx3090x2` | 2x RTX 3090 (24 GB) | int4 (W4A16 GPTQ) checkpoint on GPU 0, 32,768 tokens | on GPU 1, 32,768 tokens |
-| `rtx4090x2` | 2x RTX 4090 (24 GB) | the same (not measured) | the same |
-| `rtxpro6000` | 1x RTX PRO 6000 Blackwell (96 GB) | FP8 checkpoint | beside it, 65,536 tokens |
-| `rtx3090` | 1x RTX 3090 (24 GB) | int4 checkpoint, 32,768 tokens, alone | or this one alone, 32,768 tokens |
-| `rtx4090` | 1x RTX 4090 (24 GB) | the same (not measured) | the same |
+| GPUs | `.env` |
+|---|---|
+| 2x RTX 3090 or 4090 (24 GB) | `COMPOSE_PROFILES=decider,diffusiongemma`, `DECIDER_GPU=0`, `DIFFUSIONGEMMA_GPU=1` |
+| 1x RTX PRO 6000 Blackwell (96 GB) | `COMPOSE_PROFILES=decider,diffusiongemma`, both on GPU 0 (the default); add `d1` for d1-2B beside them |
+| 1x RTX 3090 or 4090 (24 GB) | one model: `COMPOSE_PROFILES=decider` or `COMPOSE_PROFILES=diffusiongemma` |
 
-One 24 GB GPU holds one of the two models. Run it with the `solo` service, which serves `:8080`
-itself, and pick the model with `OPENJEV_SOLO` (`pplx-decider-v1.3`, the default, or
-`diffusiongemma-26b`):
+The profiles are `decider` (pplx-decider-v1.3), `diffusiongemma` (diffusiongemma-26b, text
+generation too), `d1` (d1-2B, or d1-3B with `OPENJEV_D1=d1-3b`), and OpenJev 0.7's `laya`, `verdict`,
+`clm`, `jevk5` and `clef` ([d1](docs/d1.md), [the others](docs/other-models.md)). Each model's GPU
+is `<PROFILE>_GPU`, as `nvidia-smi` numbers them (default 0).
 
-```bash
-OPENJEV_HARDWARE=rtx3090 docker compose up -d solo                                  # pplx-decider-v1.3
-OPENJEV_HARDWARE=rtx3090 OPENJEV_SOLO=diffusiongemma-26b docker compose up -d solo  # DiffusionGemma
-```
-
-A plain `docker compose up -d` with `rtx3090` or `rtx4090` stops with a message that says so.
+- The `gateway` container always runs and holds `127.0.0.1:8080`. It finds which models are up and
+  passes each request to the container serving its model; `/v1/models` lists them, and
+  `openjev-latest` names pplx-decider-v1.3 when it runs (`OPENJEV_DEFAULT_MODEL` picks another).
+- Each model takes its settings from its GPU when it starts. On a 24 GB GPU it takes the whole GPU:
+  pplx-decider-v1.3 as the int4 checkpoint and DiffusionGemma at 32,768 tokens. On a 96 GB GPU each
+  takes a fixed share, so both fit with d1 beside them: pplx-decider-v1.3 as the FP8 checkpoint in
+  half, DiffusionGemma at 65,536 tokens in 0.35. A model that doesn't fit the memory free on its
+  GPU stops with a message that names the GPU and what to change. Models that share a GPU start
+  one at a time. [docs/settings.md](docs/settings.md#hosting) has the details.
+- Any setting can be overridden per model in `docker-compose.override.yml`, which compose reads too.
 
 The int4 checkpoint downloads from [Hugging Face](https://huggingface.co/razorback16/pplx-decider-v1.3-W4A16-GPTQ)
 on first start; the FP8 one you make once with [`scripts/decider`](scripts/decider/README.md). A model
 can also run alone with `docker run`, for example pplx-decider-v1.3 in int8 over two 24 GB GPUs, twice
 as fast as int4 on one ([settings](docs/pplx-decider.md)), or DiffusionGemma over two
 ([settings](docs/diffusiongemma.md#nvidia-gpu)).
-
-The other models are compose profiles beside the top two, where the GPUs leave room (about 14 GB on
-an RTX PRO 6000): `d1`, `laya`, `verdict`, `clm`, `jevk5` and `clef`, each with its route in
-`OPENJEV_OTHER_ROUTES` ([d1](docs/d1.md), [the others](docs/other-models.md)):
-
-```bash
-OPENJEV_OTHER_ROUTES=d1-2b=http://d1:8080 OPENJEV_HARDWARE=rtxpro6000 docker compose --profile d1 up -d
-```
 
 ## Documentation
 

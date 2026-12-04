@@ -59,17 +59,20 @@ profiles. A 0.7 setup moves up with `OPENJEV_BACKEND=diffusiongemma`.
 
 ### Running it
 
-- One `docker-compose.yml`: pplx-decider-v1.3 and DiffusionGemma, each in its own container. The
-  decider container serves `:8080` and passes DiffusionGemma's requests on, text generation
-  (`/v1/chat/completions`, streams included) too.
-- `OPENJEV_HARDWARE` picks a folder in `docker/hardware` with a settings file per model
-  (`<model>.env`): `rtx3090x2` and `rtx4090x2` put one model on each GPU, `rtxpro6000` both on the
-  one GPU. On one 24 GB GPU, `rtx3090` and `rtx4090` run either model alone in the `solo` service
-  (`OPENJEV_SOLO=pplx-decider-v1.3`, the default, or `diffusiongemma-26b`); the paired services
-  refuse to start there with a message that says so.
-- The other models (d1, Laya, Verdict, CLM, JevK5, Clef) are profiles of the same compose, passed
-  on by the decider container through `OPENJEV_OTHER_ROUTES`. They start after both top models
-  are healthy.
+- One `docker-compose.yml` for any models on any GPUs. Each model is a profile with its own
+  container: `decider`, `diffusiongemma`, `d1`, and 0.7's `laya`, `verdict`, `clm`, `jevk5` and
+  `clef`. `.env` says which run and on which GPU (`COMPOSE_PROFILES=decider,diffusiongemma`,
+  `DECIDER_GPU=0`, `DIFFUSIONGEMMA_GPU=1`), and `docker compose up -d` starts them.
+- A gateway container (`razorback16/openjev-gateway`, `OPENJEV_BACKEND=gateway`, no GPU) holds
+  `:8080`. It finds which model containers are up and what each serves, and passes reads,
+  decisions and text generation to the right one. `/v1/models` lists the models that are up, and
+  `openjev-latest` names pplx-decider-v1.3 when it runs (`OPENJEV_DEFAULT_MODEL`).
+- pplx-decider-v1.3, DiffusionGemma and d1 take their settings from their GPU when they start
+  (`openjev/sizing.py`), each one only when unset: on a 24 GB GPU the whole GPU (the int4 decider;
+  DiffusionGemma at 32,768 tokens), on 64 GiB and up a fixed share sized on the RTX PRO 6000, so
+  both fit with d1 beside them (the FP8 decider in half; DiffusionGemma at 65,536 tokens in
+  0.35). A model that doesn't fit the memory free on its GPU stops with a message that says what
+  to change. Models that share a GPU start one at a time.
 - One vLLM image, `docker/Dockerfile`, on vLLM 0.34 and a new base,
   `openjev-base:cu130-torch2.14`, serves both top models. `OPENJEV_BACKEND` picks one: `decider`
   (the default) or `diffusiongemma` (0.7's name, `vllm`, still works). It is published three
@@ -84,7 +87,7 @@ profiles. A 0.7 setup moves up with `OPENJEV_BACKEND=diffusiongemma`.
   out-of-memory error, say) while the API server stays up, so the container's healthcheck fails
   and it can be restarted.
 - `GET /health?routes=1` adds each routed container's own health, from its `/health` (2 s timeout,
-  no read), so the server in front of DiffusionGemma reports both models at once.
+  no read), so the gateway reports every model at once.
 
 ### Fixes
 

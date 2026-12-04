@@ -15,7 +15,7 @@ from its released image, with nothing else on the GPUs.
 
 | Model | RTX PRO 6000 | 2x RTX 3090 |
 |---|---|---|
-| `pplx-decider-v1.3` | FP8 checkpoint, the `rtxpro6000` settings alone on the GPU | W8A8 checkpoint, tensor parallel over both ([settings](pplx-decider.md)). One GPU: [below](#1x-rtx-3090-pplx-decider-v13) |
+| `pplx-decider-v1.3` | FP8 checkpoint, its 96 GB settings, alone on the GPU | W8A8 checkpoint, tensor parallel over both ([settings](pplx-decider.md)). One GPU: [below](#1x-rtx-3090-pplx-decider-v13) |
 | `diffusiongemma-26b` | NVFP4, `razorback16/openjev-diffusiongemma:1.0.0` | the same, bf16 KV cache, tensor parallel over both. One GPU: [below](#1x-rtx-3090-diffusiongemma) |
 | `d1-2b` | bf16 | bf16, split over both (`OPENJEV_DEVICE=cuda:0,cuda:1`) |
 | `d1-3b` | bf16 | bf16, one GPU |

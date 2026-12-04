@@ -1,140 +1,139 @@
-# OpenJev 1.0: Perplexity's pplx-decider-v1.3 and Google's DiffusionGemma, each in its own
-# container from the same vLLM image. The decider container serves :8080 and passes DiffusionGemma's
-# requests (diffusiongemma-26b, its old name openjev-0.1, and /v1/chat/completions) to the
-# diffusiongemma container. Pick the GPUs' settings with OPENJEV_HARDWARE, one of the folders in
-# docker/hardware, which has a settings file for each model:
+# OpenJev: any of its models, each on the GPU you give it, behind one address.
 #
-#   OPENJEV_HARDWARE=rtx3090x2 docker compose up -d     # or rtx4090x2, rtxpro6000
+# Say which models run, and on which GPU, in a .env file next to this one (or in the shell), then
+# `docker compose up -d`:
 #
-# rtx3090x2 and rtx4090x2 put one model on each GPU; rtxpro6000 puts both on the one GPU. On one
-# 24 GB GPU (rtx3090, rtx4090) one model runs alone, in the solo service (below):
+#   COMPOSE_PROFILES=decider,diffusiongemma    # the models: one profile each (below)
+#   DECIDER_GPU=0                              # each model's GPU, as nvidia-smi numbers them
+#   DIFFUSIONGEMMA_GPU=1                       # (default 0)
 #
-#   OPENJEV_HARDWARE=rtx3090 docker compose up -d solo   # OPENJEV_SOLO=diffusiongemma-26b for DiffusionGemma
-# OPENJEV_DECIDER_MODE=separate reads every question on its own (Perplexity's evaluated mode)
-# instead of the state once for all of them (isolated, the default). A local checkpoint (the
-# RTX PRO 6000's FP8) is a directory under OPENJEV_MODELS_DIR, mounted at /models.
+# Two RTX 3090s or 4090s: as above. One RTX PRO 6000: both on GPU 0, and d1 beside them if you
+# like (COMPOSE_PROFILES=decider,diffusiongemma,d1). One 24 GB GPU: one model,
+# COMPOSE_PROFILES=decider or COMPOSE_PROFILES=diffusiongemma.
 #
-# The other models are profiles, off by default: d1 (d1-2B, or d1-3B with OPENJEV_D1=d1-3b),
-# laya, verdict, clm, jevk5 and clef. Start one with --profile and add its route to
-# OPENJEV_OTHER_ROUTES so the decider container passes its requests on, for example
+# The gateway always runs. It holds 127.0.0.1:8080 (OPENJEV_BIND for another address), finds
+# which models are up, and passes each request to the container serving its model; /v1/models
+# lists them. Each model container picks its settings from its GPU when it starts (a 24 GB GPU
+# to itself, or a fixed share of a 96 GB one; see openjev/sizing.py and docs/settings.md), and
+# stops with a message if the GPU hasn't the memory free. On a shared GPU the models start one at
+# a time, so no two measure free memory at once.
 #
-#   OPENJEV_OTHER_ROUTES=d1-2b=http://d1:8080,laya-1.0=http://laya:8080 \
-#     OPENJEV_HARDWARE=rtxpro6000 docker compose --profile d1 --profile laya up -d
+# Profiles: decider (pplx-decider-v1.3), diffusiongemma (diffusiongemma-26b, text generation
+# too), d1 (d1-2B, or d1-3B with OPENJEV_D1=d1-3b), and OpenJev 0.7's laya, verdict, clm, jevk5
+# and clef (docs/other-models.md), whose GPU memory is set by hand (OPENJEV_<NAME>_GPU_UTIL).
 #
-# They need GPU memory the main two leave: about 14 GB on the RTX PRO 6000, none on 24 GB GPUs.
-# To build the images, build the bases first: torch 2.14 for the decider, DiffusionGemma and d1,
-# torch 2.13 for Laya, Verdict, CLM, JevK5 and Clef (see docker/Dockerfile and docs/other-models.md).
+# Any model's settings can be overridden in docker-compose.override.yml, which compose reads
+# too, for example
+#
+#   services:
+#     decider:
+#       environment:
+#         OPENJEV_GPU_UTIL: "0.6"
+#
+# A local checkpoint (the RTX PRO 6000's FP8 decider) is a directory under OPENJEV_MODELS_DIR,
+# mounted at /models. To build the images, build the bases first: torch 2.14 for the decider,
+# DiffusionGemma and d1, torch 2.13 for the 0.7 models (see docker/Dockerfile and
+# docs/other-models.md).
 x-gpu: &gpu
   resources:
     reservations:
       devices: [{driver: nvidia, count: all, capabilities: [gpu]}]
 
-x-other-env: &other-env
-  # the decider container forwards the caller's key and origin secret, so these match it
+x-auth: &auth
+  # the gateway forwards the caller's key and origin secret, so these match it
   OPENJEV_API_KEY: ${OPENJEV_API_KEY:-}
   OPENJEV_ORIGIN_SECRET: ${OPENJEV_ORIGIN_SECRET:-}
-  PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
   HF_TOKEN: ${HF_TOKEN:-}
+  CUDA_DEVICE_ORDER: PCI_BUS_ID   # GPU numbers as nvidia-smi shows them
+
+# on a shared GPU each model waits for the ones before it; one whose profile is off is skipped
+x-after-decider: &after-decider
+  decider: {condition: service_healthy, required: false}
+x-after-top: &after-top
+  decider: {condition: service_healthy, required: false}
+  diffusiongemma: {condition: service_healthy, required: false}
 
 services:
+  gateway:
+    build: {context: ., dockerfile: docker/Dockerfile.gateway}
+    image: razorback16/openjev-gateway:1.0.0
+    environment:
+      OPENJEV_API_KEY: ${OPENJEV_API_KEY:-}
+      OPENJEV_ORIGIN_SECRET: ${OPENJEV_ORIGIN_SECRET:-}
+      # every model service below; the ones not running are skipped
+      OPENJEV_GATEWAY_BACKENDS: http://decider:8080,http://diffusiongemma:8080,http://d1:8080,http://laya:8080,http://verdict:8080,http://clm:8080,http://jevk5:8080,http://clef:8080
+      OPENJEV_DEFAULT_MODEL: ${OPENJEV_DEFAULT_MODEL:-}
+    ports:
+      - "${OPENJEV_BIND:-127.0.0.1}:8080:8080"
+    restart: unless-stopped
+
+  # pplx-decider-v1.3 (openjev-latest). A 24 GB GPU: the int4 GPTQ checkpoint, the GPU to itself.
+  # 64 GiB and up: the FP8 checkpoint from OPENJEV_MODELS_DIR (docs/pplx-decider.md says how to make
+  # it), in half of 96 GB.
   decider:
     build: {context: ., dockerfile: docker/Dockerfile}
     image: razorback16/openjev:1.0.0
-    env_file: docker/hardware/${OPENJEV_HARDWARE:?set OPENJEV_HARDWARE to rtx3090x2, rtx4090x2, rtxpro6000, rtx3090 or rtx4090}/pplx-decider-v1.3.env
+    profiles: [decider]
     environment:
-      OPENJEV_PAIRED: "1"   # one-GPU presets refuse this service; they run solo (below)
+      <<: *auth
+      OPENJEV_BACKEND: decider
+      CUDA_VISIBLE_DEVICES: ${DECIDER_GPU:-0}
       OPENJEV_DECIDER_MODE: ${OPENJEV_DECIDER_MODE:-isolated}
-      OPENJEV_MODEL_ROUTES: diffusiongemma-26b=http://diffusiongemma:8080,openjev-0.1=http://diffusiongemma:8080${OPENJEV_OTHER_ROUTES:+,${OPENJEV_OTHER_ROUTES}}
-      OPENJEV_API_KEY: ${OPENJEV_API_KEY:-}
-      OPENJEV_ORIGIN_SECRET: ${OPENJEV_ORIGIN_SECRET:-}
-      HF_TOKEN: ${HF_TOKEN:-}
     volumes:
       - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
       - ${OPENJEV_MODELS_DIR:-./models}:/models:ro
       - vllm-cache:/root/.cache/vllm
-    ports:
-      - "${OPENJEV_BIND:-127.0.0.1}:8080:8080"
     ipc: host
     deploy: *gpu
     restart: unless-stopped
 
+  # DiffusionGemma (diffusiongemma-26b), reads and text generation. A 24 GB GPU: 32,768 tokens, the
+  # GPU to itself. 64 GiB and up: 65,536 tokens in 0.35 of 96 GB.
   diffusiongemma:
     build: {context: ., dockerfile: docker/Dockerfile, target: diffusiongemma}
     image: razorback16/openjev-diffusiongemma:1.0.0
-    env_file: docker/hardware/${OPENJEV_HARDWARE:?set OPENJEV_HARDWARE}/diffusiongemma-26b.env
+    profiles: [diffusiongemma]
     environment:
-      OPENJEV_PAIRED: "1"
-      OPENJEV_API_KEY: ${OPENJEV_API_KEY:-}
-      OPENJEV_ORIGIN_SECRET: ${OPENJEV_ORIGIN_SECRET:-}
-      HF_TOKEN: ${HF_TOKEN:-}
+      <<: *auth
+      OPENJEV_BACKEND: diffusiongemma
+      CUDA_VISIBLE_DEVICES: ${DIFFUSIONGEMMA_GPU:-0}
     volumes:
       - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
       - vllm-cache:/root/.cache/vllm
       - flashinfer-cache:/root/.cache/flashinfer   # its NVFP4 MoE kernels, compiled on first start (several minutes)
     ipc: host
-    # on a shared GPU, vLLM must not measure free memory while the decider loads
-    depends_on:
-      decider: {condition: service_healthy}
+    depends_on: *after-decider
     deploy: *gpu
     restart: unless-stopped
 
-  # One model alone, serving :8080 itself: OPENJEV_SOLO=pplx-decider-v1.3 (the default) or
-  # diffusiongemma-26b picks the settings file docker/hardware/<hardware>/<model>.env. The way to
-  # run OPENJEV_HARDWARE=rtx3090 or rtx4090 (one 24 GB GPU); on the other presets it runs that
-  # model alone on its GPU from the pair:
-  #   OPENJEV_HARDWARE=rtx3090 OPENJEV_SOLO=diffusiongemma-26b docker compose up -d solo
-  # A profile, so a plain `up` never starts it; naming it on the command line starts it alone.
-  solo:
-    build: {context: ., dockerfile: docker/Dockerfile}
-    image: razorback16/openjev:1.0.0
-    profiles: [solo]
-    env_file: docker/hardware/${OPENJEV_HARDWARE:?set OPENJEV_HARDWARE}/${OPENJEV_SOLO:-pplx-decider-v1.3}.env
-    environment:
-      OPENJEV_DECIDER_MODE: ${OPENJEV_DECIDER_MODE:-isolated}
-      OPENJEV_MODEL_ROUTES: ${OPENJEV_OTHER_ROUTES:-}
-      OPENJEV_API_KEY: ${OPENJEV_API_KEY:-}
-      OPENJEV_ORIGIN_SECRET: ${OPENJEV_ORIGIN_SECRET:-}
-      HF_TOKEN: ${HF_TOKEN:-}
-    volumes:
-      - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
-      - ${OPENJEV_MODELS_DIR:-./models}:/models:ro
-      - vllm-cache:/root/.cache/vllm
-      - flashinfer-cache:/root/.cache/flashinfer
-    ports:
-      - "${OPENJEV_BIND:-127.0.0.1}:8080:8080"
-    ipc: host
-    deploy: *gpu
-    restart: unless-stopped
-
-  # The other models. Each starts after both top models are up, so that no vLLM measures free GPU
-  # memory while another model loads, and takes a fixed share of the GPU.
-
-  # d1-2B (5.4 GB) or d1-3B (9.2 GB, OPENJEV_D1=d1-3b) on Liquid AI's transformers code; route
-  # d1-2b=http://d1:8080 (or d1-3b=...). OPENJEV_DEVICE picks its GPU (default the first).
+  # d1-2B (5.4 GB) or d1-3B (9.2 GB, OPENJEV_D1=d1-3b) on Liquid AI's transformers code. D1_GPU=0,1
+  # splits d1-2B over two GPUs.
   d1:
     build: {context: ., dockerfile: docker/Dockerfile.d1}
     image: razorback16/openjev-d1:1.0.0
     profiles: [d1]
     environment:
-      <<: *other-env
+      <<: *auth
       OPENJEV_BACKEND: ${OPENJEV_D1:-d1-2b}
-      OPENJEV_DEVICE: ${OPENJEV_D1_DEVICE:-cuda:0}
+      CUDA_VISIBLE_DEVICES: ${D1_GPU:-0}
     volumes:
       - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
       - d1-cache:/root/.cache/openjev-d1   # its compiled kernels
-    depends_on: &after-top
-      decider: {condition: service_healthy}
-      diffusiongemma: {condition: service_healthy}
+    depends_on: *after-top
     deploy: *gpu
     restart: unless-stopped
 
-  # Laya (2.5 GB) and Verdict (1.2 GB), small encoders: route laya-1.0=http://laya:8080,
-  # verdict-1.4=http://verdict:8080
+  # OpenJev 0.7's models, in their 0.7 images. Each takes a fixed share of its GPU.
+
+  # Laya (2.5 GB) and Verdict (1.2 GB), small encoders
   laya:
     build: {context: ., dockerfile: docker/Dockerfile.laya}
     image: razorback16/openjev-laya:0.7.0
     profiles: [laya]
-    environment: *other-env
+    environment:
+      <<: *auth
+      CUDA_VISIBLE_DEVICES: ${LAYA_GPU:-0}
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
     volumes: &hf
       - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
     depends_on: *after-top
@@ -145,21 +144,25 @@ services:
     build: {context: ., dockerfile: docker/Dockerfile.verdict}
     image: razorback16/openjev-verdict:0.7.0
     profiles: [verdict]
-    environment: *other-env
+    environment:
+      <<: *auth
+      CUDA_VISIBLE_DEVICES: ${VERDICT_GPU:-0}
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
     volumes: *hf
     depends_on: *after-top
     deploy: *gpu
     restart: unless-stopped
 
-  # CLM runs its own vLLM (Qwen3-8B-FP8, about 9 GB of weights, 12 GB in all); route
-  # clm-v0.1=http://clm:8080
+  # CLM runs its own vLLM (Qwen3-8B-FP8, about 9 GB of weights, 12 GB in all)
   clm:
     build: {context: ., dockerfile: docker/Dockerfile.clm}
     image: razorback16/openjev-clm:0.7.0
     profiles: [clm]
     environment:
-      <<: *other-env
+      <<: *auth
+      CUDA_VISIBLE_DEVICES: ${CLM_GPU:-0}
       OPENJEV_GPU_UTIL: ${OPENJEV_CLM_GPU_UTIL:-0.12}
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
     volumes: &hf-vllm
       - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
       - vllm-cache:/root/.cache/vllm
@@ -168,30 +171,34 @@ services:
     deploy: *gpu
     restart: unless-stopped
 
-  # JevK5 runs its own vLLM too (bf16, 8.4 GB of weights); route jevk5-0.3=http://jevk5:8080
+  # JevK5 runs its own vLLM too (bf16, 8.4 GB of weights)
   jevk5:
     build: {context: ., dockerfile: docker/Dockerfile.jevk5}
     image: razorback16/openjev-jevk5:0.7.1
     profiles: [jevk5]
     environment:
-      <<: *other-env
+      <<: *auth
+      CUDA_VISIBLE_DEVICES: ${JEVK5_GPU:-0}
       OPENJEV_GPU_UTIL: ${OPENJEV_JEVK5_GPU_UTIL:-0.12}
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
     volumes: *hf-vllm
     ipc: host
     depends_on: *after-top
     deploy: *gpu
     restart: unless-stopped
 
-  # Clef-flash (NVFP4, about 8 GiB of weights, Blackwell only); route clef-flash-1.0=http://clef:8080.
-  # OPENJEV_CLEF_BACKEND=clef serves Clef (about 20 GiB) instead, as clef-1.0.
+  # Clef-flash (NVFP4, about 8 GiB of weights, Blackwell only). OPENJEV_CLEF_BACKEND=clef serves
+  # Clef (about 20 GiB) instead, as clef-1.0.
   clef:
     build: {context: ., dockerfile: docker/Dockerfile.clef}
     image: razorback16/openjev-clef:0.7.2
     profiles: [clef]
     environment:
-      <<: *other-env
+      <<: *auth
+      CUDA_VISIBLE_DEVICES: ${CLEF_GPU:-0}
       OPENJEV_BACKEND: ${OPENJEV_CLEF_BACKEND:-clef-flash}
       OPENJEV_GPU_UTIL: ${OPENJEV_CLEF_GPU_UTIL:-0.15}
+      PYTORCH_CUDA_ALLOC_CONF: expandable_segments:True
     volumes:
       - ${HF_HOME:-~/.cache/huggingface}:/root/.cache/huggingface
       - vllm-cache:/root/.cache/vllm

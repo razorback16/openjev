@@ -2,23 +2,19 @@
 
 Perplexity's [pplx-decider-v1.3](https://huggingface.co/perplexity-ai/pplx-decider-v1.3), the
 default model of OpenJev 1.0 (`openjev-latest`), and one of its two top models beside
-[DiffusionGemma](diffusiongemma.md). OpenJev 1.0's compose runs the two in their own containers:
-the `decider` container serves pplx-decider-v1.3 on vLLM 0.34 and passes DiffusionGemma's requests
-to the `diffusiongemma` container, so `:8080` serves both. [The README](../README.md#run-it) shows
-how to start them; `OPENJEV_HARDWARE` picks a folder in `docker/hardware`, with a settings file for
-each model:
+[DiffusionGemma](diffusiongemma.md). In OpenJev's compose it is the `decider` profile, on vLLM 0.34,
+on the GPU `DECIDER_GPU` names ([the README](../README.md#run-it) shows how to start it). It takes its
+settings from that GPU when it starts:
 
-| `OPENJEV_HARDWARE` | GPUs | `pplx-decider-v1.3` | DiffusionGemma |
-|---|---|---|---|
-| `rtx3090x2` | 2x RTX 3090 (24 GB) | int4 (W4A16 GPTQ) checkpoint on GPU 0, 32,768 tokens | on GPU 1, 32,768 tokens |
-| `rtx4090x2` | 2x RTX 4090 (24 GB) | the same as the 3090s (not measured) | the same as the 3090s |
-| `rtxpro6000` | 1x RTX PRO 6000 Blackwell (96 GB) | FP8 checkpoint, half the GPU | beside it, 65,536 tokens |
-| `rtx3090`, `rtx4090` | 1x RTX 3090 or 4090 (24 GB) | int4 checkpoint, alone: `docker compose up -d solo` | or this one alone: `OPENJEV_SOLO=diffusiongemma-26b` |
+| GPU | `pplx-decider-v1.3` |
+|---|---|
+| 24 GB (RTX 3090, RTX 4090) | int4 (W4A16 GPTQ) checkpoint, 32,768 tokens, the whole GPU |
+| 64 GiB and up (RTX PRO 6000 Blackwell, 96 GB) | FP8 checkpoint, half of 96 GB, leaving room for DiffusionGemma and d1 |
 
 pplx-decider-v1.3's bf16 weights (49 GiB) do not fit a 24 GB GPU, and vLLM has no int8 kernels
 on Blackwell workstation GPUs (sm_120). So OpenJev 1.0 serves a quantization made for each.
 
-On **one 24 GB GPU** (`rtx3090x2`, `rtx4090x2`, and alone with `rtx3090`, `rtx4090`) it serves
+On **a 24 GB GPU** it serves
 [razorback16/pplx-decider-v1.3-W4A16-GPTQ](https://huggingface.co/razorback16/pplx-decider-v1.3-W4A16-GPTQ): int4
 weights made with GPTQ on Decider's own prompts (15 GiB), at the full 32,768 tokens, downloaded on first start.
 On an RTX 3090 it reads about half as fast as int8 over two GPUs (1k-token state: 717 ms against 323 ms) and
@@ -107,7 +103,7 @@ W8A8 90.5%, W4A16 GPTQ 89.6%, and Perplexity's own runtime 90.9%.
 
 ## Settings
 
-The settings files in `docker/hardware` set these; the [general settings](settings.md) apply too.
+Compose's container sets these from its GPU ([settings](settings.md#hosting)) unless you set them; the [general settings](settings.md) apply too.
 
 | Variable | Meaning |
 |---|---|

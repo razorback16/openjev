@@ -5,21 +5,20 @@
 # OPENJEV_BACKEND=clm (docker/Dockerfile.clm) serves Qwen3-8B as CLM's embedder instead of DiffusionGemma,
 # and OPENJEV_BACKEND=jevk5 (docker/Dockerfile.jevk5) serves JevK5.
 set -euo pipefail
-# A one-GPU preset (docker/hardware/rtx3090, rtx4090) holds one model, so compose's two paired
-# services would not both fit: they stop here, and the solo service runs the model instead.
-if [[ "${OPENJEV_ONE_MODEL:-}" == 1 && "${OPENJEV_PAIRED:-}" == 1 ]]; then
-  echo "openjev: one model fits this GPU, so this preset runs it alone: docker compose down, then" >&2
-  echo "openjev:   OPENJEV_HARDWARE=<the same> docker compose up -d solo" >&2
-  echo "openjev: for pplx-decider-v1.3, or with OPENJEV_SOLO=diffusiongemma-26b for DiffusionGemma." >&2
-  exit 1
-fi
 # OPENJEV_BACKEND=diffusiongemma names DiffusionGemma; vllm, its 0.7 name, still works
 [[ "${OPENJEV_BACKEND:-}" == diffusiongemma ]] && export OPENJEV_BACKEND=vllm
 # d1-2b names d1-2B, whose backend is d1
 [[ "${OPENJEV_BACKEND:-}" == d1-2b ]] && export OPENJEV_BACKEND=d1
 
-if [[ -n "${OPENJEV_UPSTREAM:-}" ]]; then
+# The gateway serves no model: it passes requests to the containers that do (openjev/gateway.py)
+if [[ -n "${OPENJEV_UPSTREAM:-}" || "${OPENJEV_BACKEND:-}" == gateway ]]; then
   exec python -m openjev
+fi
+# Settings that follow from this container's GPU, for each one left empty, and a stop with a
+# message if the model doesn't fit the memory free there (openjev/sizing.py)
+if [[ "${OPENJEV_BACKEND:-vllm}" =~ ^(vllm|decider|d1|d1-3b)$ ]]; then
+  sizing=$(python -m openjev.sizing) || exit 1
+  eval "$sizing"
 fi
 # Clef and pplx-decider-v1.3 (decider) run vLLM inside the API server, not as a second process, and
 # d1-2B and d1-3B (d1, d1-3b) run on transformers inside it (openjev/d1.py)
@@ -58,15 +57,9 @@ else
   MODEL="${OPENJEV_MODEL:-nvidia/diffusiongemma-26B-A4B-it-NVFP4}"
   export OPENJEV_TOKENIZER="${OPENJEV_TOKENIZER:-$MODEL}"
   # The checkpoint keeps its KV cache in FP8, which Triton attention reads only with native FP8
-  # (compute capability 8.9 and up: Ada, Hopper, Blackwell). On older GPUs, such as the RTX 3090,
-  # vLLM refuses to start with it, so the KV cache is bf16 there. OPENJEV_KV_CACHE_DTYPE sets it.
+  # (compute capability 8.9 and up). On older GPUs, such as the RTX 3090, vLLM refuses to start
+  # with it, so sizing (above) sets OPENJEV_KV_CACHE_DTYPE=bfloat16 there.
   KV_DTYPE="${OPENJEV_KV_CACHE_DTYPE:-}"
-  if [[ -z "$KV_DTYPE" ]] && python -c 'import sys, torch
-n = torch.cuda.device_count()
-sys.exit(0 if n and min(torch.cuda.get_device_capability(i) for i in range(n)) < (8, 9) else 1)' 2>/dev/null; then
-    KV_DTYPE=bfloat16
-    echo "openjev: this GPU has no native FP8, so the KV cache is bf16"
-  fi
   export OPENJEV_CANVAS="${OPENJEV_CANVAS:-64}"
 
   vllm serve "$MODEL" \

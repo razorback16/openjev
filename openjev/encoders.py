@@ -606,10 +606,11 @@ class DeciderEngine(ClefEngine):
     async def start(self):
         model = self.s.decider_model or self.checkpoint
         if os.path.isabs(model) and not os.path.isdir(model):
-            # a local checkpoint, such as the rtxpro6000 settings' FP8, has to be made first
+            # a local checkpoint, such as the FP8 one a 96 GB GPU gets (openjev.sizing), has to be made first
             raise ValueError(f"OPENJEV_DECIDER_MODEL={model} is not a directory. Make that checkpoint with "
-                             "scripts/decider (see its README) in OPENJEV_MODELS_DIR, or leave "
-                             "OPENJEV_DECIDER_MODEL empty to serve the bf16 release (about 60 GB of GPU memory, see the settings file).")
+                             "scripts/decider (see its README) in OPENJEV_MODELS_DIR, or set OPENJEV_DECIDER_MODEL to "
+                             "razorback16/pplx-decider-v1.3-W4A16-GPTQ (int4, downloaded) or perplexity-ai/pplx-decider-v1.3 "
+                             "(the bf16 release, about 60 GB of GPU memory: OPENJEV_GPU_UTIL 0.65 or more on 96 GB).")
         from transformers import AutoProcessor
         from vllm.engine.arg_utils import AsyncEngineArgs
         from vllm.v1.engine.async_llm import AsyncLLM
