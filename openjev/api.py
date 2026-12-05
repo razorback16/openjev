@@ -258,27 +258,10 @@ def create_app(settings=None, tokenizer=None):
         return JSONResponse({"detail": errors}, status_code=422,
                             headers={"x-typesafe-request-id": rid, "x-request-id": rid} if rid else None)
 
-    @app.middleware("http")
-    async def request_id_and_auth(request: Request, call_next):
-        rid = "req_" + secrets.token_hex(16)
-        request.state.request_id = rid
-        if request.url.path.startswith("/v1/"):
-            denied = check_auth(settings, request) or await read_capped_body(settings, request)
-            if denied is not None:
-                denied.headers["x-typesafe-request-id"] = rid
-                denied.headers["x-request-id"] = rid
-                return denied
-        spent = [0]
-        model_ns.set(spent)
-        started = time.perf_counter_ns()
-        response = await call_next(request)
-        total_ms = (time.perf_counter_ns() - started) / 1e6
-        model_ms = spent[0] / 1e6
-        response.headers["server-timing"] = (
-            f"model;dur={model_ms:.1f}, server;dur={max(0.0, total_ms - model_ms):.1f}, total;dur={total_ms:.1f}")
-        response.headers["x-typesafe-request-id"] = rid
-        response.headers["x-request-id"] = rid
-        return response
+    # plain ASGI, not @app.middleware("http"): Starlette's BaseHTTPMiddleware runs the route in a
+    # task group of its own, and a cancel arriving through it (a client's disconnect) left the
+    # connection to vLLM open, so vLLM finished reads nobody would receive
+    app.add_middleware(RequestIdAndAuth, settings=settings)
 
     def disconnected():
         if (queue_log := getattr(app.state, "queue_log", None)) is not None:
@@ -498,26 +481,85 @@ def add_chat_forward(app, chat_routes):
                                  background=BackgroundTask(r.aclose))
 
 
-async def read_capped_body(settings, request):
-    """Read a POST body up to OPENJEV_MAX_BODY_BYTES, or the 413 past it. Neither
-    uvicorn nor FastAPI bounds a body; this runs past auth, so an anonymous giant
-    is refused before it costs any memory."""
-    if request.method != "POST":
-        return None
+class RequestIdAndAuth:
+    """ASGI middleware: a request id on every response (x-typesafe-request-id, x-request-id), the
+    model/server/total split in server-timing, and for /v1/ the auth check and the capped body.
+    The body is read here and replayed to the route."""
+
+    def __init__(self, app, settings):
+        self.app = app
+        self.settings = settings
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        rid = "req_" + secrets.token_hex(16)
+        scope.setdefault("state", {})["request_id"] = rid
+        ids = [(b"x-typesafe-request-id", rid.encode()), (b"x-request-id", rid.encode())]
+        if scope["path"].startswith("/v1/"):
+            request = Request(scope)
+            denied = check_auth(self.settings, request)
+            if denied is None and scope.get("method") == "POST":
+                body, denied = await read_capped_body(self.settings, request.headers, receive)
+                if denied is None:
+                    receive = replay(body, receive)
+            if denied is not None:
+                denied.headers["x-typesafe-request-id"] = rid
+                denied.headers["x-request-id"] = rid
+                return await denied(scope, receive, send)
+        spent = [0]
+        model_ns.set(spent)
+        started = time.perf_counter_ns()
+
+        async def timed_send(message):
+            if message["type"] == "http.response.start":
+                total_ms = (time.perf_counter_ns() - started) / 1e6
+                model_ms = spent[0] / 1e6
+                timing = (f"model;dur={model_ms:.1f}, server;dur={max(0.0, total_ms - model_ms):.1f}, "
+                          f"total;dur={total_ms:.1f}")
+                drop = {b"server-timing", b"x-typesafe-request-id", b"x-request-id"}
+                headers = [(k, v) for k, v in message.get("headers", []) if k.lower() not in drop]
+                message = {**message, "headers": headers + [(b"server-timing", timing.encode()), *ids]}
+            await send(message)
+
+        await self.app(scope, receive, timed_send)
+
+
+async def read_capped_body(settings, headers, receive):
+    """(body, None) for a POST body up to OPENJEV_MAX_BODY_BYTES, or (None, the 413) past it.
+    Neither uvicorn nor FastAPI bounds a body; this runs past auth, so an anonymous giant is
+    refused before it costs any memory."""
     too_big = error(413, "api_usage_error", f"request body is larger than {settings.max_body_bytes} bytes")
     try:
-        if int(request.headers.get("content-length", "0")) > settings.max_body_bytes:
-            return too_big  # declared too big: refused without reading a byte
+        if int(headers.get("content-length", "0")) > settings.max_body_bytes:
+            return None, too_big  # declared too big: refused without reading a byte
     except ValueError:
         pass
     body = bytearray()
-    async for chunk in request.stream():
-        body.extend(chunk)
+    while True:
+        message = await receive()
+        if message["type"] == "http.disconnect":
+            break
+        body.extend(message.get("body", b""))
         if len(body) > settings.max_body_bytes:
-            return too_big
-    # Starlette replays a middleware-read _body to the route (1.6: _CachedRequest)
-    request._body = bytes(body)
-    return None
+            return None, too_big
+        if not message.get("more_body", False):
+            break
+    return bytes(body), None
+
+
+def replay(body, receive):
+    """A receive that gives the route ``body`` once, then the server's own messages (a disconnect)."""
+    sent = False
+
+    async def receive_replayed():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await receive()
+
+    return receive_replayed
 
 
 def check_auth(settings, request):

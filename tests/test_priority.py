@@ -306,3 +306,13 @@ def test_a_disconnect_after_the_answer_started_is_left_to_the_stream():
 
     seen, cancels = asgi_harness(app, disconnect_after=0.05)
     assert seen.get("cleanup") and cancels == []
+
+
+def test_no_base_http_middleware(tok):
+    """Starlette's BaseHTTPMiddleware (@app.middleware("http")) runs the route in a task group of
+    its own; a disconnect's cancel arriving through it left the connection to vLLM open."""
+    from starlette.middleware.base import BaseHTTPMiddleware
+    app = create_app(Settings(), tokenizer=tok)
+    assert all(m.cls is not BaseHTTPMiddleware for m in app.user_middleware)
+    # the disconnect watcher is outermost, so it sees the body being read
+    assert app.user_middleware[0].cls is CancelOnDisconnect
