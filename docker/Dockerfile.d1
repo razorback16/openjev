@@ -2,7 +2,7 @@
 # (trust_remote_code, pinned revisions in openjev/d1.py), inside the OpenJev API server, as one
 # container. OPENJEV_BACKEND picks the model: d1 (d1-2B, the default) or d1-3b.
 #   docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.14 .
-#   docker build -f docker/Dockerfile.d1 -t razorback16/openjev-d1:1.0.0 .
+#   docker build -f docker/Dockerfile.d1 -t razorback16/openjev-d1:1.0.1 .
 # The bf16 weights download on first start into the Hugging Face cache (mount it). The model is
 # compiled and warmed up before /health answers (a few minutes the first time); mount
 # /root/.cache/openjev-d1 to keep the compiled kernels across restarts.

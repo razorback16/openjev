@@ -1,6 +1,6 @@
 # OpenJev's gateway: no model and no GPU, only the one address in front of the model containers
 # docker-compose.yml runs (openjev/gateway.py). It finds which of them are up and what each serves.
-#   docker build -f docker/Dockerfile.gateway -t razorback16/openjev-gateway:1.0.0 .
+#   docker build -f docker/Dockerfile.gateway -t razorback16/openjev-gateway:1.0.1 .
 FROM python:3.12-slim
 
 RUN pip install --no-cache-dir "fastapi>=0.115" "uvicorn[standard]>=0.30" "httpx>=0.27" "pydantic>=2"

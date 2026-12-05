@@ -7,8 +7,8 @@ Apache-2.0; 26B parameters with 4B active) is one of OpenJev 1.0's two top model
 24 GB GPU), and it is the one OpenJev model that also writes text: `diffusiongemma-26b` on
 `/v1/chat/completions`. The settings every backend shares are in [settings.md](settings.md).
 
-It runs from OpenJev 1.0's vLLM image, `razorback16/openjev:1.0.0` with
-`OPENJEV_BACKEND=diffusiongemma`, also tagged `razorback16/openjev-diffusiongemma:1.0.0`. In OpenJev's
+It runs from OpenJev 1.0's vLLM image, `razorback16/openjev:1.0.1` with
+`OPENJEV_BACKEND=diffusiongemma`, also tagged `razorback16/openjev-diffusiongemma:1.0.1`. In OpenJev's
 compose it is the `diffusiongemma` profile, on the GPU `DIFFUSIONGEMMA_GPU` names, and the gateway's
 `:8080` serves it beside the other models ([Run it](../README.md#run-it)). It takes its settings
 from that GPU when it starts: on a 24 GB GPU 32,768 tokens and the whole GPU, on 64 GiB and up
@@ -74,7 +74,7 @@ takes 0.35 of the GPU unless told otherwise, to leave room for other models; alo
 
 ```bash
 docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 -e OPENJEV_GPU_UTIL=0.9 \
-  -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.0
+  -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.1
 ```
 
 From 1.0.0 it also runs on 24 GB GPUs such as the RTX 3090 (Ampere, sm_86): over two of them at
@@ -83,7 +83,7 @@ the full 65,536-token window,
 ```bash
 docker run -d --gpus all --ipc=host -p 127.0.0.1:8080:8080 \
   -e OPENJEV_VLLM_ARGS="--tensor-parallel-size 2" \
-  -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.0
+  -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.1
 ```
 
 or on one at 32,768 (with compose: `COMPOSE_PROFILES=diffusiongemma`). On a GPU under 64 GiB the
@@ -92,7 +92,7 @@ container sets `OPENJEV_PROMPT_LOGPROB_CHUNK=256`, `OPENJEV_MAX_MODEL_LEN=32768`
 
 ```bash
 docker run -d --gpus device=0 --ipc=host -p 127.0.0.1:8080:8080 \
-  -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.0
+  -v ~/.cache/huggingface:/root/.cache/huggingface razorback16/openjev-diffusiongemma:1.0.1
 ```
 
 The weights take about 18 GB, and vLLM 0.34 computes prompt logprobs, which OpenJev reads, 1,024
@@ -113,8 +113,8 @@ Triton attention backend"), so from 1.0.0 the image keeps the KV cache in bf16 t
 
 The image [`razorback16/openjev-diffusiongemma`](https://hub.docker.com/r/razorback16/openjev-diffusiongemma)
 runs vLLM and the API server in one container, on CUDA 13, with the three changes to vLLM in
-[Caveats](#caveats). Its 1.0.0 tag is OpenJev 1.0's image on vLLM 0.34 (the same as
-`razorback16/openjev:1.0.0` with `OPENJEV_BACKEND=diffusiongemma`). Its 0.7.0 tag, also
+[Caveats](#caveats). Its 1.0.1 tag is OpenJev 1.0's image on vLLM 0.34 (the same as
+`razorback16/openjev:1.0.1` with `OPENJEV_BACKEND=diffusiongemma`). Its 0.7.0 tag, also
 `razorback16/openjev:0.7.0`, has the October 2026 vLLM commit that OpenJev 0.7 shipped.
 
 The first start downloads the weights (about 18 GB) into `~/.cache/huggingface`, and compiles
@@ -123,7 +123,7 @@ keep them). To build the images yourself, build the shared base first:
 
 ```bash
 docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.14 .
-docker build -f docker/Dockerfile --target diffusiongemma -t razorback16/openjev-diffusiongemma:1.0.0 .
+docker build -f docker/Dockerfile --target diffusiongemma -t razorback16/openjev-diffusiongemma:1.0.1 .
 ```
 
 vLLM listens only inside the container. Set `OPENJEV_UPSTREAM` to use a vLLM server that you already run.
