@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixes
+
+- `pplx-decider-v1.3` no longer runs a 24 GB GPU out of memory on a full 32,768-token step in
+  isolated mode. The isolated convolution made whole-step fp32 copies, about 5 GiB at 32k
+  tokens; it now works 4,096 tokens at a time, with the same results.
+- A backend that runs vLLM in its own process (`pplx-decider-v1.3`, Clef) exits when its vLLM
+  engine dies, so that the container's restart policy starts it again. Before, the server stayed
+  up and failed every request, and Docker doesn't restart a container for failing its
+  healthcheck.
+
 ## 1.0.0 (2026-12-03)
 
 OpenJev 1.0 has two top models, Perplexity's pplx-decider-v1.3 (new) and Google's DiffusionGemma,

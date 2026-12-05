@@ -42,6 +42,8 @@ import torch
 _LAYOUT: Layout | None = None
 _HITS = {"attention": 0, "gdn": 0}  # patched layers run in the current isolated forward
 CONV_HISTORY = 3  # the causal convolution's reach back (Qwen3.5's kernel is 4 wide)
+# tokens per piece of isolated_conv: 160 MB of fp32 at pplx-decider-v1.3's 10,240 channels
+CONV_CHUNK = 4096
 
 
 @dataclass
@@ -159,30 +161,48 @@ def isolated_attention(L: Layout, query, key, value, output, fa, **kw):
     output.index_copy_(0, L.b_idx, merged.to(output.dtype))
 
 
-def isolated_conv(L: Layout, x, weight, bias, activation):
+def isolated_conv(L: Layout, x, weight, bias, activation, chunk=None):
     """The causal convolution (x: tokens x dim, weight: dim x width) and its activation, in fp32
     as vLLM's kernel accumulates: in token order, then each segment's first tokens over their own
-    predecessors."""
+    predecessors.
+
+    It runs ``chunk`` tokens at a time (CONV_CHUNK), so that its fp32 copies stay small. Whole, they
+    took about 5 GiB at 32k tokens, and ran a 24 GB GPU out of memory. Each token's result is the
+    same either way."""
     import torch.nn.functional as F
 
     width = weight.shape[1]
     if width - 1 > CONV_HISTORY:
         raise ValueError(f"isolated questions support convolutions up to {CONV_HISTORY + 1} wide, not {width}")
-    w = weight.float()
-    xf = x.float()
-    out = F.conv1d(F.pad(xf.t()[None], (width - 1, 0)), w[:, None, :], groups=w.shape[0])[0].t()
-    padded = torch.cat([xf, xf.new_zeros(1, xf.shape[1])])
-    acc = xf.index_select(0, L.fix_tok) * w[:, width - 1]
-    for i in range(1, width):
-        acc += padded.index_select(0, L.fix_prev[i - 1]) * w[:, width - 1 - i]
-    out = out.index_copy(0, L.fix_tok, acc)
-    if bias is not None:
-        out += bias.float()
-    if activation in ("silu", "swish", True):
-        out = F.silu(out)
-    elif activation is not None:
+    if activation not in ("silu", "swish", True, None):
         raise ValueError(f"unexpected activation {activation!r}")
-    return out.to(x.dtype)
+    chunk = chunk or CONV_CHUNK
+    n = x.shape[0]
+    w = weight.float()
+    b = bias.float() if bias is not None else None
+
+    def finish(t):
+        if b is not None:
+            t = t + b
+        if activation is not None:
+            t = F.silu(t)
+        return t.to(x.dtype)
+
+    out = torch.empty_like(x)
+    for a in range(0, n, chunk):
+        e = min(a + chunk, n)
+        lo = max(0, a - (width - 1))  # the window's predecessors, or zeros before the first token
+        piece = x[lo:e].float().t()[None]
+        piece = F.conv1d(F.pad(piece, (width - 1 - (a - lo), 0)), w[:, None, :], groups=w.shape[0])[0].t()
+        out[a:e] = finish(piece)
+    # each segment's first tokens again, over their own predecessors (index n stands for none)
+    acc = x.index_select(0, L.fix_tok).float() * w[:, width - 1]
+    for i in range(1, width):
+        idx = L.fix_prev[i - 1]
+        prev = x.index_select(0, idx.clamp(max=n - 1)).float().masked_fill((idx == n)[:, None], 0.0)
+        acc += prev * w[:, width - 1 - i]
+    out.index_copy_(0, L.fix_tok, finish(acc))
+    return out
 
 
 def isolated_delta_rule(L: Layout, q, k, v, g, beta):

@@ -757,6 +757,34 @@ def test_isolated_layout():
     assert build_layout(ids[9:], [0, 5], S, M, False, "cpu") is None  # one question: vLLM's own
 
 
+def test_isolated_conv_in_pieces_matches_it_whole():
+    """isolated_conv in small pieces gives what the whole-tensor version (its earlier form) gave."""
+    np = pytest.importorskip("numpy")
+    torch = pytest.importorskip("torch")
+    import torch.nn.functional as F
+
+    from openjev.decider_isolated import build_layout, isolated_conv
+
+    def whole(L, x, weight, bias):
+        w, xf = weight.float(), x.float()
+        out = F.conv1d(F.pad(xf.t()[None], (3, 0)), w[:, None, :], groups=w.shape[0])[0].t()
+        padded = torch.cat([xf, xf.new_zeros(1, xf.shape[1])])
+        acc = xf.index_select(0, L.fix_tok) * w[:, 3]
+        for i in range(1, 4):
+            acc += padded.index_select(0, L.fix_prev[i - 1]) * w[:, 3 - i]
+        return F.silu(out.index_copy(0, L.fix_tok, acc) + bias.float()).to(x.dtype)
+
+    S, M = 7, 9
+    ids = np.array([1, 2, 3, S, 4, 5, M, 6, M, 1, S, 2, 3, M, 4, S, 5, M, 6, 6, M])
+    L = build_layout(ids, [0, 9, 14, 21], S, M, False, "cpu")
+    g = torch.Generator().manual_seed(0)
+    x = torch.randn(len(ids), 16, generator=g).to(torch.bfloat16)
+    weight, bias = torch.randn(16, 4, generator=g), torch.randn(16, generator=g)
+    expected = whole(L, x, weight, bias)
+    for chunk in (1, 2, 3, 5, 8, 64):
+        assert torch.equal(isolated_conv(L, x, weight, bias, "silu", chunk=chunk), expected), chunk
+
+
 def test_decider_answers_to_openjev_latest(decider_client):
     r = decider_client.post("/v1/systemone", json=dict(REQUEST, model="openjev-latest"))
     assert r.status_code == 200, r.text
@@ -1022,3 +1050,24 @@ def test_health_reports_each_routed_container(monkeypatch):
             "laya-1.0": "unreachable", "verdict-1.4": "ok"}
         assert all(isinstance(v["ms"], int) for v in routes.values())
         assert sorted(seen) == ["http://dg:8080/health", "http://laya:8080/health", "http://verdict:8080/health"]
+
+
+def test_exits_when_the_vllm_engine_dies():
+    """A vLLM engine that died leaves the API server up: the watch exits the process, so the
+    container's restart policy starts it again."""
+    import asyncio
+
+    from openjev.api import exit_when_engine_dies
+
+    engine = SimpleNamespace(engine=SimpleNamespace(errored=False))
+    codes = []
+
+    async def run():
+        watch = asyncio.create_task(exit_when_engine_dies(engine, interval=0.01, exit=codes.append))
+        await asyncio.sleep(0.05)
+        assert not codes and not watch.done()
+        engine.engine.errored = True
+        await asyncio.wait_for(watch, 1)
+
+    asyncio.run(run())
+    assert codes == [1]

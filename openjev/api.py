@@ -20,6 +20,7 @@ import hashlib
 import hmac
 import json
 import logging
+import os
 import secrets
 import time
 from contextlib import asynccontextmanager
@@ -125,6 +126,20 @@ def error(status, error_type, message, headers=None):
 
 
 log = logging.getLogger("openjev")
+# how often a backend that runs vLLM in this process (Clef, pplx-decider-v1.3) checks that its
+# engine is alive
+ENGINE_WATCH_SECONDS = 5.0
+
+
+async def exit_when_engine_dies(engine, interval=ENGINE_WATCH_SECONDS, exit=os._exit):
+    """Exits the process once the vLLM engine inside ``engine`` dies. A dead engine (a CUDA out
+    of memory, say) leaves the API server up and failing every request, and Docker doesn't
+    restart an unhealthy container; exiting lets its restart policy start it again."""
+    while not getattr(getattr(engine, "engine", None), "errored", False):
+        await asyncio.sleep(interval)
+    log.error("openjev: the model's vLLM engine died (its error is above); exiting, so the container restarts")
+    logging.shutdown()
+    exit(1)
 
 # A rejected body is never logged: only where it was wrong and why, so common client
 # mistakes are visible without keeping anyone's data.
@@ -187,9 +202,13 @@ def create_app(settings=None, tokenizer=None):
         if encoder:
             from .encoders import ENGINES
             app.state.engine = ENGINES[settings.backend](settings)
-            if hasattr(app.state.engine, "start"):  # Clef starts vLLM in this process
+            watch = None
+            if hasattr(app.state.engine, "start"):  # Clef and the decider start vLLM in this process
                 await app.state.engine.start()
+                watch = asyncio.create_task(exit_when_engine_dies(app.state.engine))
             yield
+            if watch:
+                watch.cancel()
             await app.state.engine.close()
             await app.state.routes.aclose()
             return
