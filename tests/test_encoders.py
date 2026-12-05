@@ -487,7 +487,7 @@ class StubAsyncLLM:
     def __init__(self, stub):
         self.stub, self.params = stub, []
 
-    async def encode(self, prompt, params, request_id):
+    async def encode(self, prompt, params, request_id, priority=0):
         import torch
 
         self.params.append(params)
@@ -648,7 +648,7 @@ class StubDeciderLLM:
     def __init__(self):
         self.params, self.prompts = [], []
 
-    async def encode(self, prompt, params, request_id):
+    async def encode(self, prompt, params, request_id, priority=0):
         import torch
 
         self.params.append(params)

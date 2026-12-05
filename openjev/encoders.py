@@ -53,6 +53,7 @@ from concurrent.futures import ThreadPoolExecutor
 import httpx
 
 from .engine import Overloaded, SchemaError, Upstream, model_ns, text_of, to_answer
+from .priority import Admission, request_priority
 
 log = logging.getLogger("openjev")
 
@@ -73,7 +74,7 @@ class EncoderEngine:
 
     def __init__(self, settings):
         self.s = settings
-        self.waiting = 0
+        self.admission = Admission(settings.max_queue, Overloaded)
         self.pool = ThreadPoolExecutor(max_workers=self.workers, thread_name_prefix=f"openjev-{self.model_name}")
         self.pool.submit(self.load).result()
         if self.s.warmup:
@@ -152,15 +153,14 @@ class EncoderEngine:
         for field, used in unsupported:
             if used:
                 raise SchemaError(f"{self.model_name} does not support {field}", ("body", field))
-        if self.waiting >= self.s.max_queue:
-            raise Overloaded(f"{self.model_name} is at capacity. Retry shortly.")
         qs, forced = self.build_schema(questions)
-        self.waiting += 1
+        # at the bound, a lighter request takes the place of the heaviest in progress
+        task = self.admission.enter(request_priority.get(), f"{self.model_name} is at capacity. Retry shortly.")
         started = time.perf_counter_ns()
         try:
             probs, tokens = await self.read_async(state, qs, images) if qs else ([], 0)
         finally:
-            self.waiting -= 1
+            self.admission.leave(task)
             # the model= part of the Server-Timing header, as Engine records it
             spent = model_ns.get()
             if spent is not None and qs:
@@ -477,7 +477,7 @@ class ClefEngine(EncoderEngine):
 
     def __init__(self, settings):
         self.s = settings
-        self.waiting = 0
+        self.admission = Admission(settings.max_queue, Overloaded)
         self.engine = None
 
     async def start(self):
@@ -504,7 +504,8 @@ class ClefEngine(EncoderEngine):
             model=path, hf_overrides={"architectures": [ARCHITECTURE]}, runner="pooling",
             enable_prefix_caching=False, limit_mm_per_prompt={"image": self.s.max_images, "video": 0},
             max_model_len=self.s.clef_max_tokens, max_num_seqs=self.s.clef_max_num_seqs,
-            gpu_memory_utilization=self.s.clef_gpu_util, disable_log_stats=True))
+            gpu_memory_utilization=self.s.clef_gpu_util, scheduling_policy=self.s.scheduling_policy,
+            disable_log_stats=True))
         if self.s.warmup:
             qs, _ = self.build_schema(WARMUP_QUESTIONS)
             await self.read_async("warmup", qs)
@@ -512,6 +513,11 @@ class ClefEngine(EncoderEngine):
     async def close(self):
         if self.engine is not None:
             self.engine.shutdown()
+
+    def priority(self):
+        """The request's priority for vLLM: 0 unless vLLM schedules by priority, which refuses
+        any other value otherwise."""
+        return request_priority.get() if self.s.scheduling_policy == "priority" else 0
 
     def decode_images(self, images):
         try:
@@ -542,7 +548,7 @@ class ClefEngine(EncoderEngine):
                                                         "clef_length": len(enc.input_ids)})
         final = None
         async for out in self.engine.encode(vllm_prompt(enc.input_ids, self.pad_ids, record.get("images")),
-                                            params, f"clef-{os.urandom(8).hex()}"):
+                                            params, f"clef-{os.urandom(8).hex()}", priority=self.priority()):
             final = out
         flat = final.outputs.data.float().cpu()
         if flat.numel() != sum(len(eq.option_ids) for eq in enc.questions):
@@ -648,7 +654,8 @@ class DeciderEngine(ClefEngine):
             max_model_len=self.s.decider_max_tokens, max_num_seqs=self.s.clef_max_num_seqs,
             tensor_parallel_size=self.s.tensor_parallel, gpu_memory_utilization=self.s.clef_gpu_util,
             kv_cache_memory_bytes=self.s.kv_cache_bytes, attention_backend=backend,
-            disable_custom_all_reduce=not self.s.custom_all_reduce, disable_log_stats=True))
+            disable_custom_all_reduce=not self.s.custom_all_reduce, scheduling_policy=self.s.scheduling_policy,
+            disable_log_stats=True))
         if self.s.warmup:
             qs, _ = self.build_schema(WARMUP_QUESTIONS)
             await self.read_async("warmup", qs)
@@ -675,7 +682,7 @@ class DeciderEngine(ClefEngine):
             prompt = vllm_prompt(enc.input_ids.tolist(), self.pad_ids, request.get("images"))
             task = "classify" if len(enc.keys) == 1 else "token_classify"
             async for out in self.engine.encode(prompt, PoolingParams(task=task, use_activation=False),
-                                                f"decider-{os.urandom(8).hex()}"):
+                                                f"decider-{os.urandom(8).hex()}", priority=self.priority()):
                 final = out
             data = final.outputs.data.float().cpu()
             return [data] if task == "classify" else list(data[enc.markers])

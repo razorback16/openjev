@@ -40,6 +40,7 @@ if [[ "${OPENJEV_BACKEND:-vllm}" == clm ]]; then
     --max-num-seqs "${OPENJEV_MAX_NUM_SEQS:-64}" \
     --max-model-len "${OPENJEV_MAX_MODEL_LEN:-2048}" \
     --gpu-memory-utilization "${OPENJEV_GPU_UTIL:-0.85}" \
+    --scheduling-policy "${OPENJEV_SCHEDULING_POLICY:-priority}" \
     ${OPENJEV_VLLM_ARGS:-} &
 elif [[ "${OPENJEV_BACKEND:-vllm}" == jevk5 ]]; then
   # One prefill per read and one token out: the letters' logprobs at the answer position.
@@ -52,6 +53,7 @@ elif [[ "${OPENJEV_BACKEND:-vllm}" == jevk5 ]]; then
     --max-num-seqs "${OPENJEV_MAX_NUM_SEQS:-64}" \
     --max-model-len "${OPENJEV_MAX_MODEL_LEN:-16384}" \
     --gpu-memory-utilization "${OPENJEV_GPU_UTIL:-0.85}" \
+    --scheduling-policy "${OPENJEV_SCHEDULING_POLICY:-priority}" \
     ${OPENJEV_VLLM_ARGS:-} &
 else
   MODEL="${OPENJEV_MODEL:-nvidia/diffusiongemma-26B-A4B-it-NVFP4}"
@@ -76,6 +78,7 @@ else
     --max-num-seqs "${OPENJEV_MAX_NUM_SEQS:-64}" \
     --max-model-len "${OPENJEV_MAX_MODEL_LEN:-65536}" \
     --gpu-memory-utilization "${OPENJEV_GPU_UTIL:-0.9}" \
+    --scheduling-policy "${OPENJEV_SCHEDULING_POLICY:-priority}" \
     ${KV_DTYPE:+--kv-cache-dtype "$KV_DTYPE"} \
     ${OPENJEV_VLLM_ARGS:-} &
 fi

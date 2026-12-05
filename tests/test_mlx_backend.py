@@ -409,7 +409,7 @@ def test_a_disconnected_client_stops_generation(tok, monkeypatch):
         assert seen and all(s.startswith("data: ") for s in seen)
         assert not any("[DONE]" in s for s in seen)
         assert len(emitted) < 200, "generation ran to completion after the client left"
-        assert gen.running == 0 and gen.slots._value == Settings().gen_max_inflight
+        assert gen.running == 0 and gen.slots.free == Settings().gen_max_inflight
 
 
 def test_a_slow_reader_cancels_rather_than_loses_chunks(tok, monkeypatch):
@@ -466,7 +466,7 @@ def test_a_slow_reader_cancels_rather_than_loses_chunks(tok, monkeypatch):
         # strictly increasing: nothing was silently dropped while the reply ran on
         # (one queued chunk may be displaced by the end marker as it cancels)
         assert got == sorted(set(got))
-        assert gen.running == 0 and gen.slots._value == Settings().gen_max_inflight
+        assert gen.running == 0 and gen.slots.free == Settings().gen_max_inflight
 
 
 # The marker tokens for the thought channel the model sometimes opens on its own.

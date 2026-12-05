@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.1.0 (unreleased)
+
+### Priority
+
+- Every read and generation takes an optional integer `priority`: lower is served sooner, 0 by
+  default ([docs/api.md](docs/api.md#priority)). vLLM orders its waiting requests by it, with
+  `--scheduling-policy priority` (new setting `OPENJEV_SCHEDULING_POLICY`, `priority` by default,
+  `fcfs` behind an `OPENJEV_UPSTREAM` of your own). OpenJev's own limits in front of vLLM let
+  waiting requests through in the same order. Running requests are never stopped for it.
+- At the bound on requests in progress (`OPENJEV_MAX_QUEUE`, `OPENJEV_GEN_MAX_QUEUE`), a lighter
+  request takes the place of the heaviest, which gets the 529, instead of the newest arrival
+  always getting it.
+- Codiv's gateway sets the priority from each user's recent token use, so heavy users wait
+  behind light and new ones instead of in front of them.
+
+### Fixes
+
+- A client that disconnects before its answer starts cancels its request, and vLLM stops working
+  on it. Before, the GPU finished reads nobody would receive.
+- A DiffusionGemma read now waits up to 300 s for vLLM, as text generation does, instead of 120 s.
+  Waiting in vLLM's line counts toward it.
+
 ## 1.0.1 (2026-12-05)
 
 ### Fixes

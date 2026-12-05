@@ -20,6 +20,8 @@ import time
 
 import httpx
 
+from .priority import Admission, PriorityGate, request_priority
+
 # Nanoseconds this request spent waiting on the model, including the wait for a
 # free slot. A contextvar holding a one-element list, not a number: a request's
 # reads run as tasks, and a task gets a *copy* of the context, so a rebound
@@ -78,10 +80,12 @@ class Engine:
         self.thought_open = self.enc("<|channel>thought\n")
         self.thought_close = self.enc("<channel|>")
         self.client = httpx.AsyncClient(base_url=settings.upstream.rstrip("/"),
-                                        timeout=httpx.Timeout(120.0, connect=5.0),
+                                        # waits in vLLM's priority-ordered line count too
+                                        timeout=httpx.Timeout(300.0, connect=5.0),
                                         limits=httpx.Limits(max_connections=settings.max_inflight * 2))
-        self.slots = asyncio.Semaphore(settings.max_inflight)
-        self.waiting = 0
+        # reads at once, and requests in progress, both in priority order (openjev.priority)
+        self.slots = PriorityGate(settings.max_inflight)
+        self.admission = Admission(settings.max_queue, Overloaded)
         self.choice_labels = self._single_token_labels()
         self._templates = {}
 
@@ -241,6 +245,10 @@ class Engine:
     async def _post(self, path, body):
         started = time.perf_counter_ns()
         try:
+            priority = request_priority.get()
+            if priority and self.s.scheduling_policy == "priority":
+                # vLLM refuses a priority other than 0 unless it schedules by priority
+                body = {**body, "priority": priority}
             async with self.slots:
                 r = await self.client.post(path, json=body)
         finally:
@@ -366,9 +374,8 @@ class Engine:
         if images and (opts["think"] or opts["sequential"]):
             field = "think" if opts["think"] else "sequential"
             raise SchemaError(f"{field} needs a text state; send images without it", ("body", field))
-        if self.waiting >= self.s.max_queue:
-            raise Overloaded("OpenJev is at capacity. Retry shortly.")
-        self.waiting += 1
+        # at the bound, a lighter request takes the place of the heaviest in progress
+        task = self.admission.enter(request_priority.get(), "OpenJev is at capacity. Retry shortly.")
         try:
             schema = self.build_schema(questions)
             fmt = schema["format"]
@@ -385,7 +392,7 @@ class Engine:
                     self.read_group(g, fmt, self.system_text(g, fmt, chunked), content, seed + 104729 * k, opts)
                     for k, g in enumerate(groups)])
         finally:
-            self.waiting -= 1
+            self.admission.leave(task)
         answers, billed, thought = dict(schema["forced"]), 0, 0
         for g, (means, group_billed, group_thought) in zip(groups, results):
             billed += group_billed

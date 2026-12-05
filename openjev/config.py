@@ -54,6 +54,12 @@ class Settings:
     canvas_step: int = field(default_factory=lambda: int(_env("OPENJEV_CANVAS_STEP", "16")))
     max_inflight: int = field(default_factory=lambda: int(_env("OPENJEV_MAX_INFLIGHT", "64")))
     max_queue: int = field(default_factory=lambda: int(_env("OPENJEV_MAX_QUEUE", "512")))
+    # How vLLM orders its waiting requests: priority (a request's priority field, lower first;
+    # openjev.priority) or fcfs. docker/entrypoint.sh passes it to vllm serve, and the in-process
+    # backends (Clef, the decider) to their engine; with fcfs OpenJev doesn't send priorities on.
+    # A vLLM of your own (OPENJEV_UPSTREAM) is taken to be fcfs, vLLM's default, unless set.
+    scheduling_policy: str = field(default_factory=lambda: _env(
+        "OPENJEV_SCHEDULING_POLICY", "fcfs" if _env("OPENJEV_UPSTREAM", "") else "priority"))
     # Per-request bounds, so one body cannot fan out into unbounded work or memory.
     max_questions: int = field(default_factory=lambda: int(_env("OPENJEV_MAX_QUESTIONS", "256")))
     max_body_bytes: int = field(default_factory=lambda: int(_env("OPENJEV_MAX_BODY_BYTES", str(64 * 1024 * 1024))))
@@ -158,6 +164,8 @@ class Settings:
             if getattr(self, name) < 1:
                 raise ValueError(f"{name} must be at least 1, got {getattr(self, name)!r} "
                                  f"(OPENJEV_{name.upper()})")
+        if self.scheduling_policy not in ("priority", "fcfs"):
+            raise ValueError(f"OPENJEV_SCHEDULING_POLICY is priority or fcfs, not {self.scheduling_policy!r}")
         if self.d1_compile not in ("warm", "always", "off"):
             raise ValueError(f"OPENJEV_D1_COMPILE is warm, always or off, not {self.d1_compile!r}")
         for name in ("max_queue", "gen_max_queue", "max_images"):

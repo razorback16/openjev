@@ -86,6 +86,28 @@ curl https://api.codiv.ai/v1/systemone \
 
 `think` and `sequential` need a text state. A request that combines them with `images` gets a 400.
 
+### Priority
+
+`priority` is an integer, on every model and on `/v1/systemone`, `/v1/decisions` and
+`/v1/chat/completions`. Lower is served sooner, and the default is 0, so requests without it are
+served first come first served, as before. It orders requests wherever they wait:
+
+- in vLLM, which OpenJev starts with `--scheduling-policy priority` (`OPENJEV_SCHEDULING_POLICY`);
+- at OpenJev's own limits in front of vLLM (`OPENJEV_MAX_INFLIGHT`, `OPENJEV_GEN_MAX_INFLIGHT`).
+
+A request already running is never stopped to start a lower-priority one. At the bound on
+requests in progress (`OPENJEV_MAX_QUEUE`, or `OPENJEV_GEN_MAX_QUEUE` for generations waiting), a
+request with a lower priority than the highest one in progress takes that one's place, and that
+one gets the 529. A request whose priority is the highest gets the 529 itself.
+
+The server takes `priority` as given, so a public server should put a proxy in front that sets or
+removes it. Codiv's gateway sets it from each user's recent token use: a user who has used little
+lately goes first. pplx-decider-v1.3, DiffusionGemma and Clef order by it; the other models accept
+it and ignore it.
+
+A client that disconnects before its answer starts also cancels the request, and with it the work
+on the GPU.
+
 ## OpenAI Decisions API
 
 `POST /v1/decisions` takes OpenAI's

@@ -24,6 +24,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from .config import GEN_MODEL
+from .priority import Admission, PriorityGate, parse_priority, request_priority
 
 # everything else -- temperature, seed, min_p, logit_bias, penalties, reasoning
 # switches, response_format, n, ... -- is dropped, per the module docstring above.
@@ -45,8 +46,20 @@ class Generator:
         self.s = settings
         self.client = httpx.AsyncClient(base_url=settings.upstream.rstrip("/"),
                                         timeout=httpx.Timeout(300.0, connect=5.0))
-        self.slots = asyncio.Semaphore(settings.gen_max_inflight)
+        # generations at once, let through in priority order (openjev.priority)
+        self.slots = PriorityGate(settings.gen_max_inflight)
         self.running = 0
+        # the requests waiting for a slot, so a lighter newcomer at the bound can take the place
+        # of the heaviest; a generation that has started is never shed
+        self.waiters = Admission()
+
+    async def acquire_slot(self):
+        """A generation slot, in the request's priority order."""
+        task = self.waiters.track(request_priority.get())
+        try:
+            await self.slots.acquire()
+        finally:
+            self.waiters.leave(task)
 
     async def close(self):
         await self.client.aclose()
@@ -58,6 +71,10 @@ class Generator:
         string, and silently turned True into 1, 3.9 into 3 and 0 into 1024."""
         out = {k: v for k, v in body.items() if k in PASSTHROUGH}
         out["model"] = self.s.upstream_model
+        priority = request_priority.get()
+        if priority and self.s.scheduling_policy == "priority":
+            # vLLM refuses a priority other than 0 unless it schedules by priority
+            out["priority"] = priority
         max_tokens = out.get("max_tokens", body.get("max_completion_tokens"))
         if max_tokens is None:
             max_tokens = DEFAULT_MAX_TOKENS
@@ -85,7 +102,7 @@ class Generator:
     async def stream(self, upstream, request):
         self.running += 1
         try:
-            await self.slots.acquire()
+            await self.acquire_slot()
         except BaseException:
             # a client that goes away while waiting for a slot must not keep
             # the capacity it never got; the count only grew, never shrank
@@ -126,8 +143,11 @@ class Generator:
     async def complete(self, upstream, json_mode):
         self.running += 1
         try:
-            async with self.slots:
+            await self.acquire_slot()
+            try:
                 r = await self.client.post("/v1/chat/completions", json=upstream)
+            finally:
+                self.slots.release()
         except httpx.HTTPError as e:
             return oai_error(503, f"inference backend unavailable: {type(e).__name__}", "api_error", headers={"retry-after": "2"})
         finally:
@@ -205,10 +225,13 @@ class MlxGenerator(Generator):
             return oai_error(400, str(e))
         self.running += 1
         try:
-            async with self.slots:
+            await self.acquire_slot()
+            try:
                 parts = []
                 ids, prompt_tokens, finish = await self.generate(
                     prompt, upstream, lambda text, token: parts.append(text) or True)
+            finally:
+                self.slots.release()
         finally:
             self.running -= 1
         text = "".join(parts)
@@ -281,7 +304,7 @@ class MlxGenerator(Generator):
 
         self.running += 1
         try:
-            await self.slots.acquire()
+            await self.acquire_slot()
         except BaseException:
             # as in Generator.stream: a cancelled wait must return its count
             self.running -= 1
@@ -433,12 +456,24 @@ def add_chat_routes(app):
             return oai_error(400, "model is required and must be a string.")
         if model not in MODEL_NAMES:
             return oai_error(404, f"Model {model!r} not found. Available: {GEN_MODEL}.", code="model_not_found")
-        if gen.running >= gen.s.gen_max_inflight + gen.s.gen_max_queue:
-            return oai_error(529, "Text generation is at capacity. Retry shortly.", "overloaded_error", headers={"retry-after": "2"})
+        try:
+            priority = parse_priority(body.get("priority"))
+        except ValueError as e:
+            return oai_error(400, str(e))
+        request_priority.set(priority)
+        full = oai_error(529, "Text generation is at capacity. Retry shortly.", "overloaded_error", headers={"retry-after": "2"})
+        # at the bound, a lighter request takes the place of the heaviest one still waiting
+        if gen.running >= gen.s.gen_max_inflight + gen.s.gen_max_queue and not gen.waiters.shed_heavier(priority):
+            return full
         try:
             upstream, json_mode = gen.normalize(body)
         except ValueError as e:
             return oai_error(400, str(e))
-        if upstream.get("stream"):
-            return await gen.stream(upstream, request)
-        return await gen.complete(upstream, json_mode)
+        try:
+            if upstream.get("stream"):
+                return await gen.stream(upstream, request)
+            return await gen.complete(upstream, json_mode)
+        except asyncio.CancelledError:
+            if gen.waiters.was_shed(asyncio.current_task()):
+                return full
+            raise

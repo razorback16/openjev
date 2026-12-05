@@ -23,7 +23,8 @@ that backend's section: [pplx-decider-v1.3](pplx-decider.md#settings), [d1](d1.m
 | `OPENJEV_CANVAS` | `64` | canvas length. Also sets the built-in vLLM's `--diffusion-config` |
 | `OPENJEV_CONSTRAINED` | `0` | `1` sends vLLM's `diffusion_constrained`: a read scores only its label tokens, which is faster. Probabilities are normalized over the labels, so the uncertainty that triggers re-reads is measured differently |
 | `OPENJEV_MAX_INFLIGHT` | `64` | reads in flight to vLLM |
-| `OPENJEV_MAX_QUEUE` | `512` | waiting decisions before the server returns 529 |
+| `OPENJEV_MAX_QUEUE` | `512` | decisions in progress, running or waiting; past it a lighter request takes the heaviest one's place, and the heavier gets a 529 ([priority](api.md#priority)) |
+| `OPENJEV_SCHEDULING_POLICY` | `priority` | how vLLM orders waiting requests: `priority` (the request's `priority` field) or `fcfs`. `fcfs` when `OPENJEV_UPSTREAM` is set, since a vLLM of your own schedules first come first served unless started otherwise |
 | `OPENJEV_MAX_QUESTIONS` | `256` | questions per request, before a 400 |
 | `OPENJEV_MAX_BODY_BYTES` | `67108864` | request body size limit, before a 413 |
 | `OPENJEV_API_KEY` | unset | require `Authorization: Bearer <key>` |
@@ -31,7 +32,7 @@ that backend's section: [pplx-decider-v1.3](pplx-decider.md#settings), [d1](d1.m
 | `OPENJEV_MAX_IMAGES` | `8` | images per request. Also sets the built-in vLLM's `--limit-mm-per-prompt` |
 | `OPENJEV_MAX_IMAGE_BYTES` | `5242880` | size limit per image, after base64 decoding |
 | `OPENJEV_GEN_MAX_INFLIGHT` | `8` | text generations that run at once |
-| `OPENJEV_GEN_MAX_QUEUE` | `32` | waiting generations before the server returns 529 |
+| `OPENJEV_GEN_MAX_QUEUE` | `32` | waiting generations; past it a lighter request takes the place of the heaviest one waiting, and the heavier gets a 529 |
 | `OPENJEV_GEN_MAX_TOKENS` | `8192` | cap on `max_tokens` for text generation |
 | `OPENJEV_WARMUP` | `1` | `0` skips the warm-up requests before the API opens. The warm-up saves the first users several seconds of compilation, and sets d1's memory limit. |
 

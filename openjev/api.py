@@ -39,6 +39,7 @@ from .chat import MODEL_NAMES as CHAT_MODELS, Generator, MlxGenerator, add_chat_
 from .config import ENCODER_MODELS, GEN_MODEL, MODELS, OLD_NAMES, Settings, served_models
 from .decisions import DecisionRequest, oai_error_body, param_of, to_decision, to_systemone
 from .engine import Engine, Overloaded, SchemaError, Upstream, model_ns
+from .priority import CancelOnDisconnect, QueueLog, request_priority
 
 JSONContent = Union[str, dict[str, Any], list[Any]]
 Described = Union[str, dict[str, Any], list[Any], None]
@@ -85,6 +86,8 @@ class SystemOneRequest(BaseModel):
     samples: int | None = Field(default=None, ge=1, le=32)
     think: int | None = Field(default=None, ge=0, le=4096)
     sequential: bool | None = None
+    # lower is served sooner (openjev.priority); a front proxy such as Codiv sets it
+    priority: int | None = Field(default=None, ge=-(2 ** 63), le=2 ** 63 - 1)
 
 
 IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif"}
@@ -206,7 +209,10 @@ def create_app(settings=None, tokenizer=None):
             if hasattr(app.state.engine, "start"):  # Clef and the decider start vLLM in this process
                 await app.state.engine.start()
                 watch = asyncio.create_task(exit_when_engine_dies(app.state.engine))
+            app.state.queue_log = QueueLog({"reads": app.state.engine.admission})
+            queue_task = asyncio.create_task(app.state.queue_log.run())
             yield
+            queue_task.cancel()
             if watch:
                 watch.cancel()
             await app.state.engine.close()
@@ -221,7 +227,11 @@ def create_app(settings=None, tokenizer=None):
         app.state.engine = (MlxEngine if mlx else Engine)(settings, tok)
         app.state.generator = (MlxGenerator(settings, app.state.engine) if mlx
                                else Generator(settings))
+        app.state.queue_log = QueueLog({"reads": app.state.engine.admission,
+                                        "chat waiting": app.state.generator.waiters})
+        queue_task = asyncio.create_task(app.state.queue_log.run())
         yield
+        queue_task.cancel()
         await app.state.engine.close()
         await app.state.generator.close()
         await app.state.routes.aclose()
@@ -269,6 +279,13 @@ def create_app(settings=None, tokenizer=None):
         response.headers["x-typesafe-request-id"] = rid
         response.headers["x-request-id"] = rid
         return response
+
+    def disconnected():
+        if (queue_log := getattr(app.state, "queue_log", None)) is not None:
+            queue_log.disconnected()
+
+    # outermost: a client gone before its answer cancels the work (openjev.priority)
+    app.add_middleware(CancelOnDisconnect, on_cancel=disconnected)
 
     @app.get("/health")
     async def health(request: Request, routes: bool = False):
@@ -321,6 +338,7 @@ def create_app(settings=None, tokenizer=None):
         questions = {k: q.model_dump() for k, q in req.questions.items()}
         options = {"steps": req.steps, "samples": req.samples, "think": req.think, "sequential": req.sequential}
         engine = request.app.state.engine
+        request_priority.set(req.priority or 0)
         try:
             images = image_parts(req.images, settings) if req.images else None
             # Same request, same noise draws: answers are reproducible.
@@ -335,6 +353,12 @@ def create_app(settings=None, tokenizer=None):
             return error(529, "overloaded_error", str(e), {"retry-after": "1"})
         except httpx.HTTPError as e:
             return error(503, "api_error", f"inference backend unavailable: {type(e).__name__}", {"retry-after": "2"})
+        except asyncio.CancelledError:
+            # a lighter request took this one's place at the bound (openjev.priority)
+            admission = getattr(engine, "admission", None)
+            if admission is not None and admission.was_shed(asyncio.current_task()):
+                return error(529, "overloaded_error", "OpenJev is at capacity. Retry shortly.", {"retry-after": "1"})
+            raise
         # output_tokens stays 0 as in Jev's contract unless a thought was generated
         return {"model": model_version, "answers": answers,
                 "usage": {"input_tokens": input_tokens, "output_tokens": thought_tokens}}

@@ -84,6 +84,8 @@ class DecisionRequest(BaseModel):
     samples: int | None = Field(default=None, ge=1, le=32)
     think: int | None = Field(default=None, ge=0, le=4096)
     sequential: bool | None = None
+    # lower is served sooner (openjev.priority); a front proxy such as Codiv sets it
+    priority: int | None = Field(default=None, ge=-(2 ** 63), le=2 ** 63 - 1)
 
 
 def to_systemone(req):
@@ -129,7 +131,7 @@ def to_systemone(req):
     body = {"model": req.model, "state": "\n\n".join(texts), "questions": questions}
     if images:
         body["images"] = images
-    for opt in ("steps", "samples", "think", "sequential"):
+    for opt in ("steps", "samples", "think", "sequential", "priority"):
         if getattr(req, opt) is not None:
             body[opt] = getattr(req, opt)
     return body

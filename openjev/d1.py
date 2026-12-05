@@ -27,6 +27,7 @@ import time
 
 from .encoders import EncoderEngine, decode_image
 from .engine import Overloaded, SchemaError
+from .priority import Admission
 
 log = logging.getLogger("openjev")
 
@@ -61,7 +62,7 @@ class D1Engine(EncoderEngine):
 
     def __init__(self, settings):
         self.s = settings
-        self.waiting = 0
+        self.admission = Admission(settings.max_queue, Overloaded)
         self.model = None
         self.max_tokens = settings.d1_max_tokens or self.max_tokens
         self.pending = collections.deque()
