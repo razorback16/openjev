@@ -2,9 +2,9 @@
 # (diffusiongemma-26b) on one vLLM. OPENJEV_BACKEND picks the model a container serves: decider (the
 # default) or diffusiongemma. Three targets, the same layers with another default model:
 #   docker build -f docker/Dockerfile.base -t razorback16/openjev-base:cu130-torch2.14 .
-#   docker build -f docker/Dockerfile -t razorback16/openjev:1.0.1 .
-#   docker build -f docker/Dockerfile --target decider -t razorback16/openjev-decider:1.0.1 .
-#   docker build -f docker/Dockerfile --target diffusiongemma -t razorback16/openjev-diffusiongemma:1.0.1 .
+#   docker build -f docker/Dockerfile -t razorback16/openjev:1.1.0 .
+#   docker build -f docker/Dockerfile --target decider -t razorback16/openjev-decider:1.1.0 .
+#   docker build -f docker/Dockerfile --target diffusiongemma -t razorback16/openjev-diffusiongemma:1.1.0 .
 # docker-compose.yml runs it twice, a container for each model. The other models have their own
 # images (docker/Dockerfile.d1, .laya, .verdict, .clm, .jevk5, .clef).
 #

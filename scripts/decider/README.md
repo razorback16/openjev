@@ -55,4 +55,4 @@ against 97.7%). Published as
 - `kernel_check.py` (in the OpenJev 1.0 image): isolated mode's attention, convolution and
   delta-rule kernels against running each question as its own sequence. Run it on a new GPU
   before trusting isolated mode there:
-  `docker run --rm --gpus all -v $PWD/scripts/decider:/s --entrypoint python razorback16/openjev:1.0.1 /s/kernel_check.py`
+  `docker run --rm --gpus all -v $PWD/scripts/decider:/s --entrypoint python razorback16/openjev:1.1.0 /s/kernel_check.py`

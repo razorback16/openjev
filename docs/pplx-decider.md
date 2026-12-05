@@ -30,7 +30,7 @@ On **one RTX PRO 6000** it serves an FP8 checkpoint (31 GiB), a local directory 
 **pplx-decider-v1.3 alone on two 24 GB GPUs** reads twice as fast as on one, with an int8 (W8A8)
 checkpoint made by `scripts/decider` and split over both (Ampere and Ada have int8 tensor cores).
 Measured on two RTX 3090s with NVLink: 98.6% agreement, 1k-token state 323 ms. Its settings, for a
-`docker run` of `razorback16/openjev:1.0.1` with nothing else on the GPUs:
+`docker run` of `razorback16/openjev:1.1.0` with nothing else on the GPUs:
 
 ```bash
 OPENJEV_DECIDER_MODEL=/models/pplx-decider-v1.3-W8A8-sq80-gdn16 OPENJEV_TENSOR_PARALLEL=2
@@ -50,10 +50,10 @@ pplx-decider-v1.3 takes text and up to 8 images. `steps` above 1, `samples` abov
 
 | Image | Serves |
 |---|---|
-| `razorback16/openjev:1.0.1` | `pplx-decider-v1.3`, or DiffusionGemma (`diffusiongemma-26b`) with `OPENJEV_BACKEND=diffusiongemma` |
-| `razorback16/openjev-decider:1.0.1` | the same image, `pplx-decider-v1.3` by default |
-| `razorback16/openjev-diffusiongemma:1.0.1` | the same image, DiffusionGemma by default |
-| `razorback16/openjev-d1:1.0.1` | `d1-2b`, or `d1-3b` with `OPENJEV_BACKEND=d1-3b` ([d1](d1.md)) |
+| `razorback16/openjev:1.1.0` | `pplx-decider-v1.3`, or DiffusionGemma (`diffusiongemma-26b`) with `OPENJEV_BACKEND=diffusiongemma` |
+| `razorback16/openjev-decider:1.1.0` | the same image, `pplx-decider-v1.3` by default |
+| `razorback16/openjev-diffusiongemma:1.1.0` | the same image, DiffusionGemma by default |
+| `razorback16/openjev-d1:1.1.0` | `d1-2b`, or `d1-3b` with `OPENJEV_BACKEND=d1-3b` ([d1](d1.md)) |
 | `razorback16/openjev-base:cu130-torch2.14` | CUDA 13, Python 3.12 and PyTorch 2.14, the base they are built on |
 
 The first three are one build (`docker/Dockerfile`, targets `openjev`, `decider` and

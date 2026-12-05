@@ -56,7 +56,7 @@ x-after-top: &after-top
 services:
   gateway:
     build: {context: ., dockerfile: docker/Dockerfile.gateway}
-    image: razorback16/openjev-gateway:1.0.1
+    image: razorback16/openjev-gateway:1.1.0
     environment:
       OPENJEV_API_KEY: ${OPENJEV_API_KEY:-}
       OPENJEV_ORIGIN_SECRET: ${OPENJEV_ORIGIN_SECRET:-}
@@ -72,7 +72,7 @@ services:
   # it), in half of 96 GB.
   decider:
     build: {context: ., dockerfile: docker/Dockerfile}
-    image: razorback16/openjev:1.0.1
+    image: razorback16/openjev:1.1.0
     profiles: [decider]
     environment:
       <<: *auth
@@ -91,7 +91,7 @@ services:
   # GPU to itself. 64 GiB and up: 65,536 tokens in 0.35 of 96 GB.
   diffusiongemma:
     build: {context: ., dockerfile: docker/Dockerfile, target: diffusiongemma}
-    image: razorback16/openjev-diffusiongemma:1.0.1
+    image: razorback16/openjev-diffusiongemma:1.1.0
     profiles: [diffusiongemma]
     environment:
       <<: *auth
@@ -110,7 +110,7 @@ services:
   # splits d1-2B over two GPUs.
   d1:
     build: {context: ., dockerfile: docker/Dockerfile.d1}
-    image: razorback16/openjev-d1:1.0.1
+    image: razorback16/openjev-d1:1.1.0
     profiles: [d1]
     environment:
       <<: *auth
